@@ -230,6 +230,22 @@ export const marketplaceCatalog = [
     "setup": "Add your credentials if required, then test this connection. Local servers may download packages when first started."
   },
   {
+    "id": "floo",
+    "name": "Floo",
+    "category": "coding",
+    "website": "https://getfloo.com",
+    "description": "Build and run production web apps with your agent.",
+    "transport": "http",
+    "url": "https://api.getfloo.com/mcp",
+    "command": "",
+    "args": [],
+    "oauth": true,
+    "fields": [],
+    "availability": "setup-required",
+    "setup": "Try browser sign-in. If Floo requires a registered client, open Configure and use a Floo API key (FLOO_KEY) instead. Floo provides hosting, Postgres, auth, scheduled jobs and storage for apps your bot builds.",
+    "setupUrl": "https://getfloo.com/docs/guides/mcp"
+  },
+  {
     "id": "huggingface",
     "name": "Hugging Face",
     "category": "research",
