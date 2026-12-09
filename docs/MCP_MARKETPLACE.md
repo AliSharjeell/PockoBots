@@ -9,7 +9,7 @@ prose, icons, prompts or skills. Vendor names, commands and endpoints are
 connection metadata, with original PockoBots presentation text.
 
 Included vendors: Aave, Airtable, Apple apps, Atlassian, Brave Search, Canva,
-Cloudflare, Cobrain, Composio, Context7, Figma, Firecrawl, Hugging Face, Linear,
+Cloudflare, Cobrain, Composio, Context7, Figma, Firecrawl, Floo, Hugging Face, Linear,
 Neon, Netlify, Notion, Obsidian, Paper, PostHog, Prisma, Railway, Render, Resend,
 Sentry, Stripe, Supabase, Todoist, Trello and Vercel. Google Workspace is added
 with GitHub as additional entries. A catalog listing is not proof that an external service is
@@ -102,8 +102,8 @@ production account is represented as connected by these tests.
 
 ## Browser sign-in coverage and reference research - 2026-10-31
 
-The catalogue now marks 22 of 32 entries for direct MCP OAuth, plus GitHub device authorization. This is protocol
-configuration, not a claim that all 22 accounts or vendor client policies have
+The catalogue now marks 23 of 33 entries for direct MCP OAuth, plus GitHub device authorization. This is protocol
+configuration, not a claim that all 23 accounts or vendor client policies have
 been exercised. No production account consent was automated during development.
 Airtable, Figma, PostHog, Resend, Render and Hugging Face now prefer their remote
 services instead of mandatory local keys or desktop-only setup. Sources:
@@ -113,6 +113,7 @@ services instead of mandatory local keys or desktop-only setup. Sources:
 - [PostHog sign-in and region routing](https://posthog.com/docs/model-context-protocol/vscode)
 - [Resend's official open-source server and remote OAuth endpoint](https://github.com/resend/resend-mcp)
 - [Render OAuth and API-key options](https://render.com/docs/mcp-server)
+- [Floo MCP guide](https://getfloo.com/docs/guides/mcp)
 - [Hugging Face server setup](https://huggingface.co/docs/hub/en/agents-mcp)
 
 Public OAuth discovery was read without signing in for Airtable, Figma, PostHog
