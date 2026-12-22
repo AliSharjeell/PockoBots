@@ -99,7 +99,9 @@ try:
     backend_assets.mkdir(parents=True, exist_ok=True)
     run("docker", "cp", f"{container}:/opt/pocket-agent/dist/server.js", str(backend_assets / "server.js"))
     import shutil
-    shutil.copyfile(repo / "backend/runtime/terminal_bridge.py", backend_assets / "terminal_bridge.py")
+    # Every payload that PackagedBackend.prepare opens must ship in the APK.
+    for name in ("terminal_bridge.py", "agent_reach_launcher.py", "agent-reach-lock.json", "agent-reach-vendor.zip"):
+        shutil.copyfile(repo / "backend/runtime" / name, backend_assets / name)
 finally:
     run("docker", "rm", container)
 

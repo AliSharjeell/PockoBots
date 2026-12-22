@@ -91,7 +91,9 @@ tasks.register('verifyPackagedRuntime') {
     dependsOn 'buildProotLoader'
     doLast {
         if (!project.hasProperty('compileOnly')) {
-            if (!file('src/main/assets/backend/server.js').exists()) throw new GradleException('Generate the packaged backend with npm ci && npm run build:android, or runtime/package.py.')
+            ['server.js', 'terminal_bridge.py', 'agent_reach_launcher.py', 'agent-reach-lock.json', 'agent-reach-vendor.zip'].each { name ->
+                if (!file("src/main/assets/backend/${name}").exists()) throw new GradleException("Missing packaged backend asset: backend/${name}. Run npm ci && npm run build:android, or runtime/package.py.")
+            }
             def abis = (runtimeAbi != null ? [runtimeAbi] : ['arm64-v8a', 'x86_64']).findAll { file("src/main/assets/runtime/${it}.zip").exists() }
             if (abis.empty) throw new GradleException('Run python3 runtime/package.py arm64 (or amd64) before building the standalone APK.')
             abis.each { abi ->
