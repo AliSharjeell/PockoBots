@@ -475,7 +475,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             int unread=bot.optInt("unreadCount");if(unread>0){TextView badge=text(unread>99?"99+":String.valueOf(unread),11);badge.setTypeface(AgentStyle.font(this),Typeface.BOLD);badge.setTextColor(0xffffffff);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(6),0,dp(6),0);badge.setMinWidth(dp(22));badge.setBackground(AgentStyle.surface(this,AgentStyle.BLUE,12,false));badge.setContentDescription(unread+" unread messages");indicators.addView(badge,new LinearLayout.LayoutParams(-2,dp(22)));}
             metadata.addView(indicators,new LinearLayout.LayoutParams(-1,dp(24)));item.addView(metadata,new LinearLayout.LayoutParams(dp(62),-2));
             card.addView(item);
-            card.setTag("bot-row-"+bot.optString("id"));card.setOnClickListener(v->open(bot.optString("id")));
+            card.setTag("bot-row-"+bot.optString("id"));card.setOnClickListener(v->open(bot.optString("id")));card.setOnLongClickListener(v->{botLongPress(bot);return true;});
             list.addView(card);
             View divider=new View(this);divider.setBackgroundColor(AgentStyle.BORDER);
             LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,dp(1));rule.setMargins(dp(8),0,dp(8),0);list.addView(divider,rule);
@@ -867,6 +867,20 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         role.setGravity(Gravity.TOP);
         role.setHint("What should this bot help you with?");
 
+        if(create){
+            form.addView(text("Start from a template",13));
+            LinearLayout presets=row();presets.setPadding(0,dp(2),0,dp(8));form.addView(presets);
+            marketplaceRequest("GET","/bots/templates",null,value->{
+                if(!(value instanceof JSONArray))return;JSONArray templates=(JSONArray)value;
+                for(int i=0;i<templates.length();i++){JSONObject template=templates.optJSONObject(i);if(template==null)continue;
+                    TextView chip=text(template.optString("name"),12);chip.setPadding(dp(12),dp(6),dp(12),dp(6));chip.setTypeface(AgentStyle.font(this),Typeface.BOLD);
+                    chip.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,14,false));chip.setTextColor(AgentStyle.MUTED);
+                    chip.setOnClickListener(v->{name.setText(template.optString("name"));role.setText(template.optString("role"));
+                        for(int c=0;c<presets.getChildCount();c++){View other=presets.getChildAt(c);if(other instanceof TextView){((TextView)other).setBackground(AgentStyle.surface(this,other==chip?AgentStyle.BLUE:AgentStyle.PANEL,14,false));((TextView)other).setTextColor(other==chip?0xFFFFFFFF:AgentStyle.MUTED);}}});
+                    LinearLayout.LayoutParams chipParams=new LinearLayout.LayoutParams(-2,-2);chipParams.rightMargin=dp(6);presets.addView(chip,chipParams);}
+            },error->{});
+        }
+
         final boolean[] submitted={false};
         final Dialog[] dialogRef={sheet.dialog};
 
@@ -893,6 +907,20 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         };
 
         sheet.action(create?"Create bot":"Save",submit,true);sheet.action("Cancel",sheet.dialog::dismiss,false);sheet.show();
+    }
+    /** A long press on a bot pins it over other apps, opens it, or changes its preferences. */
+    private void botLongPress(JSONObject bot){
+        String id=bot.optString("id"),name=bot.optString("name");boolean pinned=MobileOverlayService.pinnedFor(id);
+        String[] actions={pinned?"Dismiss floating bot":"Pin as floating bot","Open chat","Bot preferences"};
+        new AlertDialog.Builder(this).setTitle(name).setItems(actions,(dialog,which)->{
+            if(which==0){
+                if(pinned){startForegroundService(new Intent(this,MobileOverlayService.class).setAction("close"));Toast.makeText(this,"Floating bot dismissed",Toast.LENGTH_SHORT).show();return;}
+                if(!Settings.canDrawOverlays(this)){Toast.makeText(this,"Allow display over other apps, then pin again.",Toast.LENGTH_LONG).show();startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;}
+                startForegroundService(new Intent(this,MobileOverlayService.class).putExtra("botId",id));
+                Toast.makeText(this,name+" stays available over other apps",Toast.LENGTH_SHORT).show();
+            }else if(which==1)open(id);
+            else editBot(bot);
+        }).show();
     }
     private void botOptions(JSONObject bot){
         LinearLayout form=column();form.setPadding(dp(16),dp(12),dp(16),dp(16));

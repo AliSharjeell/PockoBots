@@ -131,6 +131,7 @@ public class MobileOverlayService extends Service {
                 meta=new LinearLayout(this);meta.setGravity(Gravity.CENTER_VERTICAL);meta.setPadding(0,dp(3),0,0);
                 detail=text("",10);detail.setTextIsSelectable(false);detail.setTextColor(AgentStyle.MUTED);detail.setPadding(0,0,dp(8),0);meta.addView(detail);captions.addView(meta);
                 header.addView(captions,new LinearLayout.LayoutParams(0,-2,1));
+                if(expanded)icon(header,"floating","Switch bot",this::switchBots);
                 icon(header,expanded?"down":"up",expanded?"Collapse panel":"Expand panel",this::toggle);
                 if(expanded)icon(header,"close","Dismiss floating bot",this::dismiss);
             }
@@ -167,6 +168,23 @@ public class MobileOverlayService extends Service {
             }
         }
         sizePanel();
+    }
+    /** Quick switching between bots from the pill. Messages keep going to the bot that is shown. */
+    private void switchBots(){
+        requests.execute(()->{try{JSONObject list=(JSONObject)api.get("/bots");final JSONArray bots=list.optJSONArray("bots");main.post(()->{
+            if(closing)return;
+            if(bots==null||bots.length()==0){feedback="Make a bot first";render();return;}
+            String[] names=new String[bots.length()];for(int i=0;i<bots.length();i++)names[i]=bots.optJSONObject(i).optString("name");
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Switch bot").setItems(names,(picker,which)->switchBot(bots.optJSONObject(which).optString("id"))).create();
+            if(dialog.getWindow()!=null)dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+            dialog.show();
+        });}catch(Exception error){main.post(()->{if(!closing){feedback="Couldn't list bots: "+error.getMessage();render();}});}});
+    }
+    private void switchBot(String botId){
+        if(botId.isEmpty()||botId.equals(ownerId))return;
+        hideKeyboard();ownerId=botId;pinned=true;id="";activeTask="";task=new JSONObject();botState=new JSONObject();avatarBot=new JSONObject();draft="";built=false;builtAvatar="";
+        getSharedPreferences("floating-bot",0).edit().putString("botId",botId).apply();
+        render();pollSoon();
     }
     private JSONObject progress(){JSONObject session=botState.optJSONObject("session");JSONObject progress=session==null?null:session.optJSONObject("progress");return progress==null?new JSONObject():progress;}
     private String panelText(){

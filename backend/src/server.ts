@@ -27,6 +27,8 @@ import {Previews} from './previews.js';
 import {Webhooks} from './webhooks.js';
 import {BackupModel} from './backup-model.js';
 import { testConnection } from "./models.js";
+import { GmailWatch } from "./gmail-watch.js";
+import { BOT_TEMPLATES as botTemplates } from "./templates.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 const here = dirname(fileURLToPath(import.meta.url));
@@ -91,12 +93,17 @@ export async function createApp(options: {
     projects,
   );
   await sessions.init();
-  const mobile = new MobileTasks(store, () => backup.current(settings), token, publish, options.mobileBridgeBase);
+  const mobile = new MobileTasks(store, () => backup.current(settings), token, publish, options.mobileBridgeBase, subscriptions, workspace.root);
   await mobile.init();
   const previews=new Previews(store);await previews.init();
   const browserBridge = new BrowserBridge(token, options.browserBridgeBase);
   const bots = new Bots(store, projects, sessions, mobile, connectors, publish, text => backup.redact(connectors.redact(settings.apiKey ? text.split(settings.apiKey).join("[redacted]") : text)),previews, browserBridge);
   await bots.init();
+  // Gmail is checked on a timer without a model. A bot run starts only for a filtered new message.
+  const gmail = new GmailWatch(store, () => connectors.googleOAuth(), async (botId, message) => {
+    await bots.enqueue(botId, "New email from " + (message.from || "an unknown sender") + " with subject \"" + (message.subject || "(no subject)") + "\". Read it with your email tool, then say what matters and what needs a reply. Do not send a reply on your own.", "routine");
+  }, `http://127.0.0.1:${port}/api/gmail/callback`);
+  await gmail.init();
   const webhooks = new Webhooks(store, bots); await webhooks.init();
   const groups = new Groups(store,bots,publish,text=>backup.redact(connectors.redact(settings.apiKey ? text.split(settings.apiKey).join("[redacted]") : text))); await groups.init();
   const app = express();
@@ -156,7 +163,7 @@ export async function createApp(options: {
   app.use(express.json({ limit: "2mb" }));
   registerMarketplaceCallback(app,connectors,port);
   app.use("/api", (req, res, next) => {
-    if (req.path === "/webhooks/bot" || req.path.startsWith("/webhooks/bot/")) {
+    if (req.path === "/webhooks/bot" || req.path.startsWith("/webhooks/bot/") || req.path === "/gmail/callback") {
       return next();
     }
     const candidate = req.headers.authorization?.replace(/^Bearer /, "") || "";
@@ -255,6 +262,16 @@ export async function createApp(options: {
   app.get("/api/bots/alerts", (_req, res) => res.type("json").send(redact(bots.pendingAlerts())));
   app.post("/api/bots/alerts/:id/ack", async (req, res) => { await bots.acknowledgeAlert(req.params.id); res.json({ ok: true }); });
   app.post("/api/bots/:id/alerts", async (req, res) => res.status(201).type("json").send(redact(await bots.alert(req.params.id, req.body.text, req.body.urgent === true))));
+  // Gmail checking without model tokens. The owner edits the filters and the bot here.
+  app.get("/api/gmail-watch", (_req, res) => res.json(gmail.view()));
+  app.put("/api/gmail-watch", async (req, res) => res.json(await gmail.configure(req.body, id => { try { bots.get(id); return true; } catch { return false; } })));
+  app.post("/api/gmail-watch/check", async (_req, res) => res.json(await gmail.check(true)));
+  app.post("/api/gmail-watch/connect", (_req, res) => res.json(gmail.connect()));
+  app.post("/api/gmail-watch/disconnect", async (_req, res) => res.json(await gmail.disconnect()));
+  app.get("/api/gmail/callback", async (req, res) => {
+    try { await gmail.finish(req.query.code, req.query.state); res.type("html").send("<p>Gmail is connected. You can close this window.</p>"); }
+    catch (error: any) { res.status(400).type("html").send("<p>" + String(error.message || error).replace(/[<>&]/g, "") + "</p>"); }
+  });
   app.get("/api/webhooks/config", (_req, res) => res.json(webhooks.getConfig(port)));
   app.put("/api/webhooks/config", async (req, res) => res.json(await webhooks.updateConfig(req.body)));
   app.post("/api/webhooks/config/regenerate", async (_req, res) => res.json(await webhooks.regenerateSecret()));
@@ -313,6 +330,7 @@ export async function createApp(options: {
   app.post("/api/webhooks/bot", handleWebhookRoute);
   app.post("/api/webhooks/bot/:bot", handleWebhookRoute);
   app.post("/api/bots/phone/ready", (req, res) => { bots.armPhone(req.body.taskId); res.json({ ok: true }); });
+  app.get("/api/bots/templates", (_req, res) => res.json(botTemplates));
   app.post("/api/bots", async (req, res) => res.status(201).json(await bots.create(req.body)));
   app.get("/api/bots/:id", (req, res) => res.type("json").send(redact(bots.state(req.params.id))));
   app.put("/api/bots/:id", async (req, res) => res.json(await bots.update(req.params.id, req.body)));
@@ -512,7 +530,7 @@ export async function createApp(options: {
     mobile,
     bots, groups, connectors, webhooks,
     close: async () => {
-      await groups.close(); await bots.close(); await connectors.close();
+      gmail.stop(); await groups.close(); await bots.close(); await connectors.close();
       sessions.stopAll();
       processes.stopAll();
       terminals.stopAll();

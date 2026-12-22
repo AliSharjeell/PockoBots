@@ -57,6 +57,8 @@ export type Settings = {
   maxTokens: number;
   /** Set when the owner's own model can look at images. Media is sent only then. */
   vision?: boolean;
+  /** Choose the model and effort by rule: cheap for routines, strong for coding, vision for images. */
+  autoRoute?: boolean;
 };
 export const defaults: Settings = {
   provider: "openai",
@@ -81,6 +83,8 @@ export function validateSettings(input: any, previous: Settings): Settings {
   s.executionProvider ??= "byok"; s.providerModel ??= "default";
   if (input.vision !== undefined && typeof input.vision !== "boolean") throw Error("Invalid image setting");
   s.vision = s.vision === true;
+  if (input.autoRoute !== undefined && typeof input.autoRoute !== "boolean") throw Error("Invalid automatic choice setting");
+  s.autoRoute = s.autoRoute === true;
   if (!["byok","codex","claude","opencode","gemini","grok","cursor"].includes(s.executionProvider) || typeof s.providerModel !== "string" || s.providerModel.length > 200) throw Error("Invalid execution provider or provider model");
   if (input.clearKey === true) s.apiKey = "";
   if (
@@ -126,6 +130,7 @@ export function validateSettings(input: any, previous: Settings): Settings {
     contextWindow: s.contextWindow,
     maxTokens: s.maxTokens,
     vision: s.vision,
+    autoRoute: s.autoRoute,
   };
 }
 export function publicSettings(s: Settings) {

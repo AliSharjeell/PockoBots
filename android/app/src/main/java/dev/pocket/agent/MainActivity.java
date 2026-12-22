@@ -366,14 +366,18 @@ public class MainActivity extends Activity {
         EditText context=field(advanced,"Context tokens",String.valueOf(saved.optInt("contextWindow")),false),max=field(advanced,"Maximum output tokens",String.valueOf(saved.optInt("maxTokens")),false);context.setInputType(InputType.TYPE_CLASS_NUMBER);max.setInputType(InputType.TYPE_CLASS_NUMBER);
         // An image is sent to the model only when the owner says this model can see one.
         CheckBox vision=new CheckBox(this);vision.setText("This model can see images");vision.setTextColor(AgentStyle.TEXT);vision.setChecked(saved.optBoolean("vision"));advanced.addView(vision);
+        // Automatic rules pick the model and effort; the bot effort is the manual override.
+        CheckBox autoRoute=new CheckBox(this);autoRoute.setText("Choose model and effort automatically");autoRoute.setTextColor(AgentStyle.TEXT);autoRoute.setChecked(saved.optBoolean("autoRoute"));advanced.addView(autoRoute);
+        TextView autoHint=label("Cheap model for routines, strong model for coding, vision for images. Turn it off to keep the effort saved on each bot.",11);autoHint.setTextColor(AgentStyle.MUTED);advanced.addView(autoHint);
         protocol.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){int previous=protocol.getSelectedItemPosition();public void onNothingSelected(AdapterView<?> parent){}public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){AgentStyle.selected(openai,pos!=2);AgentStyle.selected(anthropic,pos==2);if((previous==2)!=(pos==2)){base.setText(pos==2?"https://api.anthropic.com":"https://api.openai.com/v1");if(pos==2)model.setText("claude-sonnet-4-6");key.setText("");}previous=pos;}});
-        java.util.function.Supplier<JSONObject> connection=() -> json("provider",protocol.getSelectedItemPosition()==2?"anthropic":"openai","api",protocol.getSelectedItemPosition()==2?"anthropic-messages":protocol.getSelectedItemPosition()==1?"openai-completions":"openai-responses","baseUrl",base.getText().toString().trim(),"model",model.getText().toString().trim(),"apiKey",key.getText().toString(),"contextWindow",Integer.parseInt(context.getText().toString()),"maxTokens",Integer.parseInt(max.getText().toString()),"vision",vision.isChecked());
+        java.util.function.Supplier<JSONObject> connection=() -> json("provider",protocol.getSelectedItemPosition()==2?"anthropic":"openai","api",protocol.getSelectedItemPosition()==2?"anthropic-messages":protocol.getSelectedItemPosition()==1?"openai-completions":"openai-responses","baseUrl",base.getText().toString().trim(),"model",model.getText().toString().trim(),"apiKey",key.getText().toString(),"contextWindow",Integer.parseInt(context.getText().toString()),"maxTokens",Integer.parseInt(max.getText().toString()),"vision",vision.isChecked(),"autoRoute",autoRoute.isChecked());
         if(mode.equals("Coding")&&!session.isEmpty()){
             content.addView(label("PERMISSIONS · SHELL COMMANDS",11));LinearLayout choices=row();content.addView(choices);TextView review=permissionCard(choices,"Ask for review","Confirm each shell command"),full=permissionCard(choices,"Full access","Run shell commands directly");
             java.util.function.Consumer<Boolean> paint=trusted -> {permissionSelected(review,!trusted);permissionSelected(full,trusted);};String conversation=session;
             request("GET","/sessions/"+conversation,null,v -> paint.accept(((JSONObject)v).optBoolean("trusted")));
             review.setOnClickListener(v -> request("PUT","/sessions/"+conversation+"/trust",json("trust",false),result -> paint.accept(false)));full.setOnClickListener(v -> request("PUT","/sessions/"+conversation+"/trust",json("trust",true),result -> paint.accept(true)));
         }
+        gmailWatchSection(content);
         LinearLayout saveActions=row();saveActions.setPadding(0,dp(18),0,dp(12));content.addView(saveActions);
         Button save=button(saveActions,"Save Settings",() -> {try{request("PUT","/settings",connection.get(),v -> {state.put("settings",v);key.setText("");Toast.makeText(this,"Connection saved",Toast.LENGTH_SHORT).show();});}catch(Exception e){error(e);}});save.setLayoutParams(new LinearLayout.LayoutParams(0,dp(46),1));
         button(saveActions,"Test API",() -> {try{request("POST","/settings/test",connection.get(),v -> Toast.makeText(this,"Connected · "+((JSONObject)v).optLong("latencyMs")+" ms",Toast.LENGTH_LONG).show());}catch(Exception e){error(e);}});
@@ -385,6 +389,43 @@ public class MainActivity extends Activity {
         button(workspace,"Save Git identity",() -> request("PUT","/git/identity",json("name",gitName.getText().toString(),"email",gitEmail.getText().toString()),v -> Toast.makeText(this,"Git identity saved",Toast.LENGTH_SHORT).show()));
         content.addView(label("Files and tools run on this device. Model requests go to your provider. Closing this screen keeps servers running; use the notification to stop the environment.",14));
         button(workspace,"Stop coding environment",() -> {MobileAccess.authorize(false);stopService(new Intent(this,MobileOverlayService.class));startService(new Intent(this,RuntimeService.class).setAction("stop"));api.closeEvents();api=null;setup();});
+    }
+    private JSONArray list(String value){JSONArray out=new JSONArray();for(String item:value.split(",")){String trimmed=item.trim();if(!trimmed.isEmpty())out.put(trimmed);}return out;}
+    private java.util.List<String> items(JSONArray value){java.util.ArrayList<String> out=new java.util.ArrayList<>();if(value!=null)for(int i=0;i<value.length();i++)out.add(value.optString(i));return out;}
+    private String gmailStatusText(JSONObject watch){String status=watch.optString("status");
+        if(status.equals("ready"))return "Gmail is connected. Checks run without model tokens.";
+        if(status.equals("needs_sign_in"))return "Not connected: sign in to Gmail below.";
+        if(status.equals("needs_credentials"))return "Add Google Workspace with its OAuth client first, then connect Gmail.";
+        if(status.equals("error"))return "Check failed: "+watch.optString("lastError");
+        return "Gmail check is off.";
+    }
+    /** Gmail is checked on a timer with no model tokens. The bot runs only for a filtered message. */
+    private void gmailWatchSection(LinearLayout content){
+        content.addView(label("GMAIL CHECK · NO MODEL TOKENS",11));
+        TextView status=label("Loading…",12);status.setTextColor(AgentStyle.MUTED);content.addView(status);
+        TextView note=label("",11);note.setTextColor(AgentStyle.MUTED);content.addView(note);
+        CheckBox enabled=new CheckBox(this);enabled.setText("Check Gmail automatically");enabled.setTextColor(AgentStyle.TEXT);content.addView(enabled);
+        JSONArray bots=state.optJSONArray("bots");java.util.ArrayList<String> ids=new java.util.ArrayList<>(),names=new java.util.ArrayList<>();
+        ids.add("");names.add("Choose a bot");
+        if(bots!=null)for(int i=0;i<bots.length();i++){JSONObject item=bots.optJSONObject(i);ids.add(item.optString("id"));names.add(item.optString("name"));}
+        Spinner bot=new Spinner(this);bot.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));content.addView(bot);
+        EditText senders=field(content,"Senders to watch, separated by commas","",false),keywords=field(content,"Keywords that matter, separated by commas","",false);
+        EditText interval=field(content,"Check every 5 to 15 minutes","10",false);interval.setInputType(InputType.TYPE_CLASS_NUMBER);
+        LinearLayout actions=row();content.addView(actions);
+        button(actions,"Connect Gmail",() -> request("POST","/gmail-watch/connect",json(),value -> {String url=((JSONObject)value).optString("url");if(url.isEmpty())Toast.makeText(this,"Gmail could not start a sign-in",Toast.LENGTH_LONG).show();else openUrl(url);}));
+        button(actions,"Check now",() -> request("POST","/gmail-watch/check",json(),value -> {JSONObject result=(JSONObject)value;Toast.makeText(this,(result.optBoolean("checked")?"Checked Gmail · ":"Gmail is not connected · ")+result.optInt("delivered")+" new",Toast.LENGTH_LONG).show();loadState(() -> show("Settings"));}));
+        button(actions,"Disconnect",() -> request("POST","/gmail-watch/disconnect",json(),value -> loadState(() -> show("Settings"))));
+        button(content,"Save Gmail check",() -> {try{int index=Math.max(0,bot.getSelectedItemPosition());String botId=ids.get(index);
+            boolean on=enabled.isChecked();if(on&&botId.isEmpty()){Toast.makeText(this,"Choose the bot that answers new email",Toast.LENGTH_LONG).show();return;}
+            request("PUT","/gmail-watch",json("enabled",on,"botId",botId,"senders",list(senders.getText().toString()),"keywords",list(keywords.getText().toString()),"intervalMinutes",Integer.parseInt(interval.getText().toString())),value -> {Toast.makeText(this,"Gmail check saved",Toast.LENGTH_SHORT).show();loadState(() -> show("Settings"));});
+        }catch(Exception e){error(e);}});
+        request("GET","/gmail-watch",null,value -> {if(!tab.equals("Settings"))return;JSONObject watch=(JSONObject)value;
+            status.setText(gmailStatusText(watch));enabled.setChecked(watch.optBoolean("enabled"));note.setText(watch.optString("note"));
+            senders.setText(android.text.TextUtils.join(", ",items(watch.optJSONArray("senders"))));keywords.setText(android.text.TextUtils.join(", ",items(watch.optJSONArray("keywords"))));
+            interval.setText(String.valueOf(watch.optInt("intervalMinutes",10)));
+            int position=ids.indexOf(watch.optString("botId"));if(position>0)bot.setSelection(position);
+            if(!watch.optString("lastMessage").isEmpty())status.setText(status.getText()+"\n"+watch.optString("lastMessage"));
+        });
     }
     private TextView permissionCard(LinearLayout parent,String title,String subtitle){TextView view=label(title+"\n"+subtitle,12);view.setPadding(dp(12),dp(14),dp(12),dp(14));view.setLineSpacing(dp(6),1);view.setMinHeight(dp(80));view.setBackground(AgentStyle.surface(this,AgentStyle.BACK,16,true));LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);params.setMargins(dp(3),dp(8),dp(3),0);parent.addView(view,params);return view;}
     private void chooseProtocol(Spinner protocol,int value){protocol.setSelection(value);AdapterView.OnItemSelectedListener listener=protocol.getOnItemSelectedListener();if(listener!=null)listener.onItemSelected(protocol,null,value,value);}

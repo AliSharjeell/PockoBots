@@ -1,4 +1,5 @@
-import {makeSchedule,nextDaily,type BotSchedule} from "./schedules.js";
+import {makeSchedule,nextDaily,nextHourly,type BotSchedule} from "./schedules.js";
+import {botTemplate} from "./templates.js";
 import {sharedWorkspaceTool} from './shared-workspace.js';
 import {integrationTools} from './integration-tools.js';
 import {researchTools} from "./research-tools.js";
@@ -93,7 +94,10 @@ export class Bots {
     return b;
   }
   async create(input: any) {
-    if (this.records.length >= 12) throw Error("Bot limit reached (12)"); const b = this.input(input); const id = randomUUID();
+    if (this.records.length >= 12) throw Error("Bot limit reached (12)");
+    // A template fills the role, memory style and look; the owner can change every field after.
+    if (input?.template !== undefined) { const template = botTemplate(input.template); const {template: _template, ...rest} = input; input = { name: template.name, avatar: template.avatar, personality: template.personality, role: template.role, heartbeat: template.heartbeat, ...rest }; }
+    const b = this.input(input); const id = randomUUID();
     const session = await this.sessions.create();
     const bot: Bot = { id, name: b.name.trim(), avatar: b.avatar, accent: b.accent, personality: this.redact(b.personality), role: b.role, memory: "", kind: b.kind, projectId: "", sessionId: session.id, enabled: true,
       effort:b.effort, allowShell: b.allowShell !== false, allowUrgent: b.allowUrgent !== false, connectors: [...new Set<string>(b.connectors)], intervalMinutes: b.intervalMinutes, heartbeat: b.heartbeat,
@@ -140,6 +144,7 @@ export class Bots {
       }
       schedule.lastRun=now;
       if(schedule.repeat==="daily")schedule.nextRun=nextDaily(schedule.time!,schedule.timeZone,now,now);
+      else if(schedule.repeat==="hourly")schedule.nextRun=nextHourly(schedule.hours??1,now,due);
       else schedule.status="completed";
       changed=true;
     }
