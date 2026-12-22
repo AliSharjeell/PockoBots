@@ -48,7 +48,9 @@ test("a CLI that cannot be asked leaves the shipped list in place", async () => 
   assert.equal(discovered, null);
   const catalog = catalogFor("gemini", discovered);
   assert.equal(catalog.source, "fallback");
-  assert.equal(catalog.models, FALLBACK_MODELS.gemini);
+  // The shipped names and order are kept; each model also says whether it can see an image.
+  assert.deepEqual(catalog.models.map(({ vision, ...model }) => model), FALLBACK_MODELS.gemini);
+  assert.ok(catalog.models.every(model => model.vision === true));
   assert.ok(catalog.models.length > 0);
 });
 

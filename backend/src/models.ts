@@ -20,7 +20,7 @@ export function connection(settings: Settings, vision = false) {
     baseUrl: settings.baseUrl,
     reasoning: minimax||/^(gpt-5|o[134](?:-|$)|claude-)/i.test(settings.model),
     ...(minimax?{thinkingLevelMap:{off:null,low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'},...(settings.api==='anthropic-messages'?{compat:{forceAdaptiveThinking:true}}:{})}:{}),
-    input: vision ? ["text", "image"] : ["text"],
+    input: vision || settings.vision === true ? ["text", "image"] : ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     contextWindow: settings.contextWindow,
     maxTokens: settings.maxTokens,

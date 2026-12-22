@@ -93,10 +93,13 @@ final class BotWorkspace {
         Runnable renderProtocol=()->{AgentStyle.selected(openai,protocol[0]!=2);AgentStyle.selected(anthropic,protocol[0]==2);};
         openai.setOnClickListener(v->{protocol[0]=1;renderProtocol.run();});anthropic.setOnClickListener(v->{protocol[0]=2;renderProtocol.run();});renderProtocol.run();content.addView(protocols,new LinearLayout.LayoutParams(-1,dp(48)));
         EditText base=app.field(content,"Base URL",saved.optString("baseUrl"),false),key=app.field(content,saved.optBoolean("hasKey")?"API key - saved; blank keeps it":"API key","",true),model=app.field(content,"Model name",saved.optString("model"),false);
+        // Media reaches a model only when the owner says the model can take it.
+        CheckBox vision=new CheckBox(app);vision.setText("This model can see images");vision.setTextColor(AgentStyle.TEXT);vision.setChecked(saved.optBoolean("vision"));content.addView(vision);
+        content.addView(app.muted("Turn this off for a text-only model. An image is then saved on the phone and named for the bot instead of being sent to the model.",11));
         if(saved.optBoolean("hasKey")){key.setHint("Loading saved key...");app.marketplaceRequest("GET","/settings/key",null,value->{if(epoch==generation&&key.getText().length()==0){key.setText(((JSONObject)value).optString("apiKey"));key.setHint("API key");}},error->{if(epoch==generation)key.setHint("Saved key; leave blank to keep or enter a replacement");});}
         CheckBox reveal=new CheckBox(app);reveal.setText("Show API key");reveal.setTextColor(AgentStyle.MUTED);content.addView(reveal);reveal.setOnCheckedChangeListener((v,on)->key.setTransformationMethod(on?null:android.text.method.PasswordTransformationMethod.getInstance()));
         LinearLayout advanced=column();button(content,"Advanced model options",()->advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));content.addView(advanced);advanced.setVisibility(View.GONE);CheckBox responses=new CheckBox(app);responses.setText("Use OpenAI Responses API");responses.setTextColor(AgentStyle.TEXT);responses.setChecked(protocol[0]==0);advanced.addView(responses);responses.setOnCheckedChangeListener((v,on)->{protocol[0]=on?0:1;renderProtocol.run();});EditText context=app.field(advanced,"Context tokens",saved.optString("contextWindow"),false),max=app.field(advanced,"Maximum output tokens",saved.optString("maxTokens"),false);
-        java.util.function.Supplier<JSONObject> connection=()->app.json("provider",protocol[0]==2?"anthropic":"openai","api",protocol[0]==2?"anthropic-messages":protocol[0]==1?"openai-completions":"openai-responses","baseUrl",base.getText().toString().trim(),"model",model.getText().toString().trim(),"apiKey",key.getText().toString(),"contextWindow",Integer.parseInt(context.getText().toString()),"maxTokens",Integer.parseInt(max.getText().toString()));
+        java.util.function.Supplier<JSONObject> connection=()->app.json("provider",protocol[0]==2?"anthropic":"openai","api",protocol[0]==2?"anthropic-messages":protocol[0]==1?"openai-completions":"openai-responses","baseUrl",base.getText().toString().trim(),"model",model.getText().toString().trim(),"apiKey",key.getText().toString(),"contextWindow",Integer.parseInt(context.getText().toString()),"maxTokens",Integer.parseInt(max.getText().toString()),"vision",vision.isChecked());
         LinearLayout actions=row();content.addView(actions);app.button(actions,"Save settings",()->{try{app.request("PUT","/settings",connection.get(),v->{app.currentState().put("settings",v);Toast.makeText(app,"Model connection saved",Toast.LENGTH_SHORT).show();});}catch(Exception e){app.error(e);}},true);button(actions,"Test API",()->{try{app.request("POST","/settings/test",connection.get(),v->Toast.makeText(app,"Connected",Toast.LENGTH_SHORT).show());}catch(Exception e){app.error(e);}});
         // Making this connection the model every bot runs on is its own choice, not a side effect of saving it.
         boolean byokCurrent=saved.optString("executionProvider").equals("byok");
@@ -131,10 +134,11 @@ final class BotWorkspace {
         content.addView(app.muted("Pair a phone, a computer or a browser to this one. Scan the code with the PockoBots client and it opens the same bots from then on, as long as this phone is running.",13));
         EditText name=app.field(content,"Device name",Build.MODEL,false);
         LinearLayout actions=row();content.addView(actions);
+        // The list is made before the button that reads it, so the button can refill it.
+        LinearLayout list=column();content.addView(list);
         app.button(actions,"Pair a new device",()->{
             try{app.requestQuiet("POST","/clients",app.json("name",name.getText().toString().trim()),value->{if(epoch==generation)loadClients(list,epoch);},()->Toast.makeText(app,"That device could not be paired",Toast.LENGTH_LONG).show());}catch(Exception e){app.error(e);}
         },true);
-        LinearLayout list=column();content.addView(list);
         loadClients(list,epoch);
     }
     /** Reads the paired devices and draws what the owner needs to see. */
@@ -183,7 +187,7 @@ final class BotWorkspace {
         String code=login==null?"":login.optString("code"),url=login==null?"":login.optString("url");
         LinearLayout row=row();list.addView(row);
         if(code.isEmpty()){
-            button(row,"Sign in to Dev Tunnels",()->{
+            app.button(row,"Sign in to Dev Tunnels",()->{
                 try{app.requestQuiet("POST","/clients/login",app.json(),value->{if(epoch==generation)loadClients(list,epoch);},()->Toast.makeText(app,"The sign-in could not be started",Toast.LENGTH_LONG).show());}catch(Exception e){app.error(e);}
             },true);
             list.addView(app.muted("Waiting for the code…",12));
@@ -213,10 +217,43 @@ final class BotWorkspace {
         body.removeAllViews();
         SubscriptionsController controller=new SubscriptionsController(app,terminal->login(terminal,epoch));
         body.addView(ModernSubscriptions.create(app,controller),new LinearLayout.LayoutParams(-1,-1));
-        controller.load();
+        controller.load(false);
     }
+    /**
+     * Starts the sign-in the vendor asked for.
+     *
+     * A vendor that asks questions with arrow keys and Enter needs the whole screen and the
+     * keyboard, so its terminal is opened at once. A vendor that shows a code keeps the small
+     * sheet, with a clear way into the terminal if the owner wants it.
+     */
     void login(JSONObject terminal,int epoch){
-        String id=terminal.optString("id");app.getSharedPreferences("bot-tools",0).edit().putString("shell-root",id).apply();AgentSheet sheet=new AgentSheet(app,"Sign in to your subscription");TextView output=text("Starting vendor sign-in...",13);output.setTextIsSelectable(true);sheet.content.addView(output);sheet.action("Open sign-in terminal",()->{sheet.dialog.dismiss();app.openMainTerminal();},true);sheet.action("Refresh account status",()->{sheet.dialog.dismiss();show(body,"Subscriptions",project);},false);sheet.show();pollLogin(id,output,sheet,epoch,new java.util.HashSet<>());
+        String id=terminal.optString("id"),provider=terminal.optString("provider");boolean interactive=terminal.optBoolean("interactive",false);
+        app.getSharedPreferences("bot-tools",0).edit().putString("shell-root",id).apply();
+        if(interactive){
+            Toast.makeText(app,"Answer the prompts in the terminal. It moves back here when you are signed in.",Toast.LENGTH_LONG).show();
+            app.openMainTerminal();
+            pollProviderSignIn(provider,id,epoch,0);
+            return;
+        }
+        AgentSheet sheet=new AgentSheet(app,"Sign in to your subscription");TextView output=text("Starting vendor sign-in...",13);output.setTextIsSelectable(true);sheet.content.addView(output);
+        sheet.action("Open sign-in terminal",()->{sheet.dialog.dismiss();app.openMainTerminal();},true);
+        sheet.action("Refresh account status",()->{sheet.dialog.dismiss();app.marketplaceRequest("GET","/providers?refresh=1",null,v->show(body,"Subscriptions",project),e->show(body,"Subscriptions",project));},false);
+        sheet.show();pollLogin(id,output,sheet,epoch,new java.util.HashSet<>());
+    }
+    /** Reads the provider again until its CLI reports the new account, and then closes the terminal. */
+    private void pollProviderSignIn(String provider,String terminalId,int epoch,int reads){
+        if(epoch!=generation||reads>120)return;
+        app.marketplaceRequest("GET","/providers?refresh=1",null,value->{
+            if(epoch!=generation)return;
+            boolean signedIn=false;
+            if(value instanceof JSONArray){JSONArray list=(JSONArray)value;for(int i=0;i<list.length();i++){JSONObject row=list.optJSONObject(i);if(row!=null&&provider.equals(row.optString("id")))signedIn=row.optBoolean("authenticated");}}
+            if(signedIn){
+                Toast.makeText(app,"Signed in. The sign-in terminal is closed.",Toast.LENGTH_LONG).show();
+                app.marketplaceRequest("DELETE","/terminals/"+terminalId,null,v->{if(epoch==generation)show(body,"Subscriptions",project);},e->{if(epoch==generation)show(body,"Subscriptions",project);});
+                return;
+            }
+            main.postDelayed(()->pollProviderSignIn(provider,terminalId,epoch,reads+1),3000);
+        },e->main.postDelayed(()->pollProviderSignIn(provider,terminalId,epoch,reads+1),4000));
     }
     private void pollLogin(String id,TextView output,AgentSheet sheet,int epoch,java.util.Set<String> opened){
         if(epoch!=generation||!sheet.dialog.isShowing())return;app.marketplaceRequest("GET","/terminals/"+id,null,value->{if(epoch!=generation||!sheet.dialog.isShowing())return;JSONObject terminal=(JSONObject)value;String clean=new String(android.util.Base64.decode(terminal.optString("output"),android.util.Base64.DEFAULT),java.nio.charset.StandardCharsets.UTF_8).replaceAll("\\x1B\\[[0-?]*[ -/]*[@-~]","");output.setText(clean.substring(Math.max(0,clean.length()-5000)));java.util.regex.Matcher urls=java.util.regex.Pattern.compile("https://[a-zA-Z0-9./?&=_~%+:#-]+").matcher(clean);while(urls.find()){String url=urls.group();try{String host=Uri.parse(url).getHost();if(host!=null&&(host.equals("auth.openai.com")||host.equals("chatgpt.com")||host.equals("claude.ai")||host.equals("console.anthropic.com")||host.equals("accounts.google.com")||host.equals("opencode.ai"))&&opened.add(url)){app.openUrl(url);break;}}catch(Exception ignored){}}main.postDelayed(()->pollLogin(id,output,sheet,epoch,opened),1500);},error->{if(epoch==generation&&sheet.dialog.isShowing()){output.setText(error);main.postDelayed(()->pollLogin(id,output,sheet,epoch,opened),2500);}});

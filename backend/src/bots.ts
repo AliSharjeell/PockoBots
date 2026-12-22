@@ -14,13 +14,14 @@ import type { MobileTasks } from "./mobile-tasks.js";
 import type { Connectors } from "./connectors.js";
 import { BrowserBridge } from "./browser-bridge.js";
 import { browserTools } from "./browser-tools.js";
+import type { AttachmentInput } from "./attachments.js";
 
 export type Bot = { effort?:Effort; id: string; name: string; avatar: string; accent: string; personality: string; role: string; memory: string; kind: "unified" | "coding" | "phone" | "browser"; projectId: string; sessionId: string;
   enabled: boolean; allowShell: boolean; allowUrgent: boolean; connectors: string[]; intervalMinutes: number; heartbeat: string; nextWake: number;
   dailyLimit: number; day: string; runs: number; created: number; lastReadMessageId?: string };
 export type BotJob = { id: string; botId: string; text: string; source: "user" | "routine" | "bot"; depth: number; status: "queued" | "arming" | "running" | "waiting" | "paused" | "completed" | "failed" | "cancelled";
-  created: number; updated: number; groupId?: string; groupMessageId?: string; sourceBotId?: string; replyToJobId?: string; mobileTaskId?: string; phoneTaskId?: string; phoneArming?: boolean; error?: string; output?: string };
-type Message = { id: string; botId: string; role: "user" | "assistant" | "system"; text: string; time: number; jobId?: string };
+  created: number; updated: number; groupId?: string; groupMessageId?: string; sourceBotId?: string; replyToJobId?: string; attachments?: AttachmentInput[]; mobileTaskId?: string; phoneTaskId?: string; phoneArming?: boolean; error?: string; output?: string };
+type Message = { id: string; botId: string; role: "user" | "assistant" | "system"; text: string; time: number; jobId?: string; attachments?: {name:string;kind:string;mime:string;path:string;size:number}[] };
 export type BotAlert = { id: string; botId: string; botName: string; botAvatar?: string;botAccent?:string;text: string; urgent: boolean; created: number; acknowledged: boolean };
 
 /** Durable bot inboxes and queues. One run per bot; at most two bot runs total. */
@@ -48,8 +49,8 @@ export class Bots {
   }
   private persist() { return this.store.write("bots", { schema: 2, enabled: this.enabled, bots: this.records, jobs: this.jobs, messages: this.messages, alerts: this.alerts, schedules: this.schedules }); }
   private async changed() { await this.persist(); this.publish({ type: "bots", bots: this.list() }); }
-  private message(botId: string, role: Message["role"], text: string, jobId?: string) {
-    this.messages.push({ id: randomUUID(), botId, role, text: this.redact(text).slice(0, 24000), time: Date.now(), jobId });
+  private message(botId: string, role: Message["role"], text: string, jobId?: string, attachments?: Message["attachments"]) {
+    this.messages.push({ id: randomUUID(), botId, role, text: this.redact(text).slice(0, 24000), time: Date.now(), jobId, ...(attachments?.length ? { attachments } : {}) });
     const own = this.messages.filter(m => m.botId === botId); if (own.length > 200) { const remove = new Set(own.slice(0, own.length - 200).map(m => m.id)); this.messages = this.messages.filter(m => !remove.has(m.id)); }
   }
   list() { return this.records.map(bot => { const jobs = this.jobs.filter(j => j.botId === bot.id);const progress=this.sessions.progress(bot.sessionId); return { ...bot, lastMessage: this.messages.filter(m => m.botId === bot.id).at(-1), unreadCount: this.unreadCount(bot), progress: progress?{status:progress.status,updated:progress.updated,tool:progress.tools.find(t=>t.status==="running")?.name,text:progress.text.slice(0,180)}:undefined, active: jobs.find(j => ["arming", "running", "waiting"].includes(j.status)), queued: jobs.filter(j => j.status === "queued").length }; }); }
@@ -161,13 +162,15 @@ export class Bots {
     this.message(id, "assistant", (urgent ? "Priority alert: " : "Notification: ") + alert.text); await this.changed(); return alert;
   }
   async engine(enabled: boolean) { if (typeof enabled !== "boolean") throw Error("Invalid engine setting"); this.enabled = enabled; if (!enabled) for (const bot of this.records) await this.pause(bot.id, false); await this.changed(); }
-  async enqueue(id: string, text: unknown, source: BotJob["source"] = "user", depth = 0, delivery: Pick<BotJob, "groupId" | "groupMessageId" | "sourceBotId" | "replyToJobId"> & { displayText?: string } = {}) {
-    this.get(id); if (delivery.sourceBotId) this.get(delivery.sourceBotId); if (typeof text !== "string" || !text.trim() || text.length > 16000) throw Error("Enter a task of at most 16000 characters");
+  async enqueue(id: string, text: unknown, source: BotJob["source"] = "user", depth = 0, delivery: Pick<BotJob, "groupId" | "groupMessageId" | "sourceBotId" | "replyToJobId"> & { displayText?: string } = {}, attachments: AttachmentInput[] = []) {
+    this.get(id); if (delivery.sourceBotId) this.get(delivery.sourceBotId); if (typeof text !== "string" || ((!text.trim() || text.length > 16000) && !attachments.length)) throw Error("Enter a task of at most 16000 characters");
+    if (text.length > 16000) throw Error("Enter a task of at most 16000 characters");
     if (depth > 3) throw Error("Bot delegation chain limit reached");
     if (this.jobs.filter(j => j.botId === id && ["queued", "arming", "running", "waiting", "paused"].includes(j.status)).length >= 20) throw Error("Bot queue is full (20 tasks)");
     const { displayText, ...origin } = delivery;
-    const job: BotJob = { ...origin, id: randomUUID(), botId: id, text: text.trim(), source, depth, status: "queued", created: Date.now(), updated: Date.now() };
-    this.jobs.push(job); this.message(id, source === "user" ? "user" : "system", displayText ?? text, job.id);
+    const shown = typeof text === "string" && text.trim() ? text : "Attached file" + (attachments.length > 1 ? "s" : "") + ": " + attachments.map(file => file.name).join(", ");
+    const job: BotJob = { ...origin, id: randomUUID(), botId: id, text: (typeof text === "string" ? text : "").trim(), source, depth, status: "queued", created: Date.now(), updated: Date.now(), ...(attachments.length ? { attachments } : {}) };
+    this.jobs.push(job); this.message(id, source === "user" ? "user" : "system", displayText ?? shown, job.id, attachments.map(({ name, kind, mime, path, size }) => ({ name: name || "", kind: kind || "document", mime: mime || "", path: path || "", size: size || 0 })));
     // Retain bounded history while never discarding unfinished work.
     const finished = this.jobs.filter(j => j.botId === id && ["completed", "failed", "cancelled"].includes(j.status));
     const trim = new Set(finished.slice(0, Math.max(0, finished.length - 100)).map(j => j.id)); this.jobs = this.jobs.filter(j => !trim.has(j.id));
@@ -177,12 +180,15 @@ export class Bots {
     const bot=this.get(id),jobs=this.jobs.filter(job=>job.botId===id),active=jobs.find(job=>["arming","running","waiting"].includes(job.status)),latest=active||jobs.at(-1),progress=this.sessions.progress(bot.sessionId);
     return {id:bot.id,name:bot.name,enabled:bot.enabled,status:active?.status||latest?.status||"ready",task:latest?.text,queued:jobs.filter(job=>job.status==="queued").length,started:progress?.started,updated:progress?.updated||latest?.updated,thinking:!!progress?.thinking,currentTool:progress?.tools.find(tool=>tool.status==="running")?.name,lastResponse:progress?.text.slice(-1400)||latest?.output};
   }
-  async sendOwnerMessage(id:string,text:unknown){
-    const bot=this.get(id);if(typeof text!=="string"||!text.trim()||text.length>16000)throw Error("Enter a message of at most 16000 characters");const active=this.jobs.find(job=>job.botId===id&&["running","waiting"].includes(job.status));
+  async sendOwnerMessage(id:string,text:unknown,attachments:AttachmentInput[]=[]){
+    const bot=this.get(id);if(typeof text!=="string"||text.length>16000)throw Error("Enter a message of at most 16000 characters");
+    if(!text.trim()&&!attachments.length)throw Error("Enter a message of at most 16000 characters");
+    const active=this.jobs.find(job=>job.botId===id&&["running","waiting"].includes(job.status));
     const phone=active?.phoneTaskId||active?.mobileTaskId;
-    if(active&&phone&&await this.mobile.steer(phone,text.trim())){this.message(id,"user",text.trim(),active.id);await this.changed();return {...active,delivery:"steered"};}
-    if(active&&!active.phoneTaskId&&!active.mobileTaskId&&await this.sessions.steer(bot.sessionId,text.trim())){this.message(id,"user",text.trim(),active.id);await this.changed();return {...active,delivery:"steered"};}
-    return {...await this.enqueue(id,text),delivery:"queued"};
+    // A file needs a new task, because a running task already has the text it was given.
+    if(!attachments.length&&active&&phone&&await this.mobile.steer(phone,text.trim())){this.message(id,"user",text.trim(),active.id);await this.changed();return {...active,delivery:"steered"};}
+    if(!attachments.length&&active&&!active.phoneTaskId&&!active.mobileTaskId&&await this.sessions.steer(bot.sessionId,text.trim())){this.message(id,"user",text.trim(),active.id);await this.changed();return {...active,delivery:"steered"};}
+    return {...await this.enqueue(id,text,"user",0,{},attachments),delivery:"queued"};
   }
   async pause(id: string, disable = true) {
     const bot = this.get(id); if (disable) bot.enabled = false;
@@ -278,7 +284,7 @@ export class Bots {
         if (!["coding", "unified", "browser"].includes(bot.kind) && (this.mobile.anyBusy() || this.jobs.some(j => j.mobileTaskId && ["arming", "running", "waiting"].includes(j.status)))) continue;
         job.updated = now; bot.runs++;
         try {
-          if (["coding", "unified", "browser"].includes(bot.kind)) { job.status = "running"; await this.changed(); const profile = await this.profile(bot, job); if (this.enabled && bot.enabled && job.status === "running") { this.sessions.setTrust(bot.sessionId, bot.allowShell); await this.sessions.prompt(bot.sessionId, job.text, profile); } }
+          if (["coding", "unified", "browser"].includes(bot.kind)) { job.status = "running"; await this.changed(); const profile = await this.profile(bot, job); if (this.enabled && bot.enabled && job.status === "running") { this.sessions.setTrust(bot.sessionId, bot.allowShell); await this.sessions.prompt(bot.sessionId, job.text, profile, job.attachments); } }
           else { if (!job.mobileTaskId) { const task = await this.mobile.create(bot.role + "\n\n" + (bot.kind === "browser" ? "Use the phone's browser for this task. " : "") + job.text, bot.id); job.mobileTaskId = task.id; } job.status = "arming"; await this.changed(); }
         } catch (e) { if (["running", "arming", "waiting"].includes(job.status)) await this.finish(job, "failed", this.redact(String(e))); }
       }

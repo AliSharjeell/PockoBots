@@ -13,16 +13,16 @@ import { catalogFor, discoverModels, type ModelCatalog } from "./provider-models
 import { readUsage, type ProviderUsage } from "./provider-usage.js";
 
 export const providerCatalog = [
- { id:"codex", name:"ChatGPT", command:"codex", install:"npm install -g @openai/codex", login:"codex login --device-auth", docs:"https://developers.openai.com/codex/cli", supported:true },
- { id:"claude", name:"Claude", command:"claude", install:"npm install -g @anthropic-ai/claude-code", login:"claude auth login", docs:"https://code.claude.com/docs/en/authentication", supported:true },
- { id:"opencode", name:"OpenCode", command:"opencode", install:"npm install -g opencode-ai", login:"opencode auth login", docs:"https://opencode.ai/docs/cli/", supported:true },
- { id:"gemini", name:"Gemini", command:"gemini", install:"npm install -g @google/gemini-cli", login:"gemini", docs:"https://geminicli.com/docs/get-started/authentication/", supported:true },
- { id:"grok", name:"Grok", command:"grok", install:"mkdir -p \"$HOME/.local/bin\" && ARCH=$(uname -m) && case \"$ARCH\" in aarch64|arm64) A=aarch64 ;; *) A=x86_64 ;; esac && curl -fsSL \"https://x.ai/cli/grok-1.0.22-linux-$A\" -o \"$HOME/.local/bin/grok\" && chmod +x \"$HOME/.local/bin/grok\"", login:"grok --no-auto-update login", docs:"https://x.ai/cli", supported:true },
- { id:"cursor", name:"Cursor", command:"cursor-agent", install:"mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://cursor.com/install -fsS | bash", login:"cursor-agent login", docs:"https://cursor.com/docs/cli/overview", supported:true },
+ { id:"codex", name:"ChatGPT", command:"codex", install:"npm install -g @openai/codex", login:"codex login --device-auth", docs:"https://developers.openai.com/codex/cli", supported:true, interactive:false },
+ { id:"claude", name:"Claude", command:"claude", install:"npm install -g @anthropic-ai/claude-code", login:"claude auth login", docs:"https://code.claude.com/docs/en/authentication", supported:true, interactive:true },
+ { id:"opencode", name:"OpenCode", command:"opencode", install:"npm install -g opencode-ai", login:"opencode auth login", docs:"https://opencode.ai/docs/cli/", supported:true, interactive:true },
+ { id:"gemini", name:"Gemini", command:"gemini", install:"npm install -g @google/gemini-cli", login:"gemini", docs:"https://geminicli.com/docs/get-started/authentication/", supported:true, interactive:true },
+ { id:"grok", name:"Grok", command:"grok", install:"mkdir -p \"$HOME/.local/bin\" && ARCH=$(uname -m) && case \"$ARCH\" in aarch64|arm64) A=aarch64 ;; *) A=x86_64 ;; esac && curl -fsSL \"https://x.ai/cli/grok-1.0.22-linux-$A\" -o \"$HOME/.local/bin/grok\" && chmod +x \"$HOME/.local/bin/grok\"", login:"grok --no-auto-update login", docs:"https://x.ai/cli", supported:true, interactive:false },
+ { id:"cursor", name:"Cursor", command:"cursor-agent", install:"mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://cursor.com/install -fsS | bash", login:"cursor-agent login", docs:"https://cursor.com/docs/cli/overview", supported:true, interactive:true },
 ] as const;
 
 /** One provider of the catalogue, in the shape a caller reads it. */
-export type ProviderEntry = { readonly id:string; readonly name:string; readonly command:string; readonly install:string; readonly login:string; readonly docs:string; readonly supported:boolean; readonly reason?:string };
+export type ProviderEntry = { readonly id:string; readonly name:string; readonly command:string; readonly install:string; readonly login:string; readonly docs:string; readonly supported:boolean; readonly reason?:string; readonly interactive:boolean };
 
 /**
  * Providers that run without an account.
@@ -49,7 +49,57 @@ export function installCommand(p:{install:string}) {
   return p.install.replace("npm install -g", 'npm install -g --prefix "$HOME/.local"') + " --no-fund --no-audit --loglevel=http";
 }
 
-async function probe(command:string,args:string[],timeout=25000):Promise<{code:number|null;text:string}>{return new Promise(resolve=>{const child=spawn(command,args,{stdio:["ignore","pipe","pipe"],env:{...process.env,PATH:`${process.env.PATH??""}:${join(homedir(),".local","bin")}`}});let text="";const append=(b:Buffer)=>text=(text+b.toString()).slice(-8000);child.stdout.on("data",append);child.stderr.on("data",append);const timer=setTimeout(()=>{child.kill();resolve({code:null,text:""});},timeout);child.once("error",()=>{clearTimeout(timer);resolve({code:null,text:""});});child.once("close",code=>{clearTimeout(timer);resolve({code,text});});});}
+/** The environment a vendor CLI runs in. The login terminal uses the same HOME and PATH. */
+export function vendorEnv():NodeJS.ProcessEnv{return {...process.env,HOME:process.env.HOME||homedir(),PATH:`${process.env.PATH??""}:${join(process.env.HOME||homedir(),".local","bin")}`};}
+
+async function probe(command:string,args:string[],timeout=25000,env?:NodeJS.ProcessEnv):Promise<{code:number|null;text:string;timedOut:boolean}>{
+ return new Promise(resolve=>{
+  const child=spawn(command,args,{stdio:["ignore","pipe","pipe"],env:env??vendorEnv()});
+  let text="";const append=(b:Buffer)=>text=(text+b.toString()).slice(-8000);
+  child.stdout.on("data",append);child.stderr.on("data",append);
+  let timedOut=false;
+  const timer=setTimeout(()=>{timedOut=true;try{child.kill();}catch{};resolve({code:null,text,timedOut:true});},timeout);
+  child.once("error",()=>{clearTimeout(timer);resolve({code:null,text,timedOut});});
+  child.once("close",code=>{clearTimeout(timer);resolve({code,text,timedOut});});
+ });
+}
+
+/**
+ * What a CLI's output says about a signed-in account.
+ *
+ * A vendor CLI prints the account it is signed in to, or that no account is signed in. Anything
+ * else is unknown, and unknown is not the same as signed out.
+ */
+export function signedInFromOutput(text:string):boolean|null{
+ const clean=text.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g,"").trim();
+ if(!clean)return null;
+ if(/not (?:signed|logged) ?in|signed out|logged out|no (?:active )?(?:account|credentials)|login required|please (?:log|sign) in/i.test(clean))return false;
+ if(/(?:signed|logged) in|account|token|[\w.+-]+@[\w.-]+\.[a-z]{2,}/i.test(clean))return true;
+ return null;
+}
+
+/** The Gemini CLI's stored API key: the environment first, then its own `.env` file. */
+export async function geminiApiKey():Promise<string>{
+ const fromEnv=process.env.GEMINI_API_KEY?.trim();if(fromEnv)return fromEnv;
+ try{const body=await readFile(join(homedir(),".gemini",".env"),"utf8");const match=/^\s*GEMINI_API_KEY\s*=\s*["']?([^"'\s]+)["']?\s*$/m.exec(body);if(match?.[1])return match[1];}catch{}
+ return "";
+}
+
+/**
+ * Whether the Gemini CLI can run on this phone.
+ *
+ * The CLI accepts two ways in. A Google sign-in leaves a refresh token in `oauth_creds.json`; an
+ * API key is chosen in `settings.json` and stored in the environment or the CLI's `.env`. Both are
+ * a working account, so both are read.
+ */
+export async function geminiAuthenticated(key?:string):Promise<boolean>{
+ try{const credentials=JSON.parse(await readFile(join(homedir(),".gemini","oauth_creds.json"),"utf8"));if(credentials?.refresh_token)return true;}catch{}
+ let selected="";
+ try{const settings=JSON.parse(await readFile(join(homedir(),".gemini","settings.json"),"utf8"));selected=String(settings?.selectedAuthType??settings?.security?.auth?.selectedType??"");}catch{}
+ const stored=key?.trim()||await geminiApiKey();
+ if(stored&&(!selected||/api[-_]?key/i.test(selected)))return true;
+ return false;
+}
 
 /**
  * Where a command lives, found without running it.
@@ -135,8 +185,25 @@ export class SubscriptionProviders {
   const catalog=this.catalog(p.id);
   // The sign-in state is only known once the CLI has answered. The app says so rather than
   // claiming that a provider is signed out when nobody has asked it yet.
-  const signInKnown=!installed||this.authState.has(p.id);
+  const signInKnown=!installed||authenticated!==null;
   return {...p,installed,authenticated,signInKnown,signInRequired:!FREE_TIER_PROVIDERS.has(p.id),version,models:catalog.models,modelSource:catalog.source,note:FREE_TIER_PROVIDERS.has(p.id)?"Its free models run without an account. Signing in adds the models your plan includes.":"Install and sign in on this phone. A subscription does not automatically include API access; the vendor determines eligibility and usage."};
+ }
+ /**
+  * Whether one provider is signed in.
+  *
+  * A CLI that does not answer, or answers without saying anything about an account, gives `null`
+  * (unknown). The screen says "checking" for that, so a slow phone is never called signed out.
+  * Only the vendor's own words about a missing account count as signed out.
+  */
+ private async authFor(p:ProviderEntry):Promise<boolean|null>{
+  if(p.id==="gemini")return geminiAuthenticated();
+  if(p.id==="opencode"){try{const path=join(process.env.XDG_DATA_HOME||join(homedir(),".local/share"),"opencode/auth.json");const credentials=JSON.parse(await readFile(path,"utf8"));return Object.values(credentials).some((value:any)=>value?.type==="oauth"&&(value?.refresh||value?.access));}catch{return null;}}
+  const authArgs=p.id==="codex"?["login","status"]:p.id==="claude"?["auth","status"]:["login","status"];
+  const answer=await probe(p.command,authArgs,30000);
+  if(answer.code===0)return true;
+  const stated=signedInFromOutput(answer.text);
+  // No answer, a timeout, or text that says nothing: unknown, not signed out.
+  return stated;
  }
  /** Whether each CLI is installed, found without starting any of them. */
  private async quickStatus():Promise<any[]>{
@@ -156,11 +223,9 @@ export class SubscriptionProviders {
      let version=this.versionState.get(p.id)??"";
      if(installed){
       // The version and the sign-in are asked of at the same time, so a provider takes half as long.
-      const authArgs=p.id==="codex"?["login","status"]:p.id==="claude"?["auth","status"]:["login","status"];
-      const [v,a]=await Promise.all([probe(p.command,["--version"]),probe(p.command,authArgs)]);
+      const [v,auth]=await Promise.all([probe(p.command,["--version"]),this.authFor(p)]);
       version=v.text.trim().slice(0,100);
-      if(p.id==="opencode"||p.id==="gemini"){try{const path=p.id==="opencode"?join(process.env.XDG_DATA_HOME||join(homedir(),".local/share"),"opencode/auth.json"):join(homedir(),".gemini/oauth_creds.json");const credentials=JSON.parse(await readFile(path,"utf8"));authenticated=p.id==="opencode"?Object.values(credentials).some((value:any)=>value?.type==="oauth"&&(value?.refresh||value?.access)):!!credentials.refresh_token;}catch{authenticated=false;}}
-      else authenticated=a.code===0?true:null;
+      authenticated=auth;
       this.versionState.set(p.id,version);this.authState.set(p.id,authenticated);
       void this.refreshCatalog(p.id);
      }
@@ -185,11 +250,25 @@ export class SubscriptionProviders {
    const env:NodeJS.ProcessEnv={...process.env,...environment,NO_COLOR:"1"};let args:string[]=[];const model=options.model&&options.model!=="default"?options.model:undefined;
    if(id==="codex"){args=["exec",...(options.effort?["-c",`model_reasoning_effort=${JSON.stringify(options.effort==="max"?"xhigh":options.effort)}`]:[]),"--json","--skip-git-repo-check","--dangerously-bypass-approvals-and-sandbox","-c",`mcp_servers.pockobots.command=${JSON.stringify(process.execPath)}`,"-c",`mcp_servers.pockobots.args=${JSON.stringify([helper])}`,"-c",`mcp_servers.pockobots.env_vars=${JSON.stringify(Object.keys(environment))}`,"-c","mcp_servers.pockobots.tool_timeout_sec=600",...(model?["--model",model]:[]),"-"];}
    if(id==="claude")args=["-p",...(options.effort?["--effort",options.effort==="xhigh"?"high":options.effort]:[]),"--output-format","stream-json","--verbose","--allowedTools","Bash,Read,Edit,Write,Glob,Grep,mcp__pockobots__*","--mcp-config",configPath,...(model?["--model",model]:[])];
-   if(id==="opencode"){env.OPENCODE_CONFIG_CONTENT=JSON.stringify({permission:"allow",mcp:{pockobots:{type:"local",command:[process.execPath,helper],environment,enabled:true,timeout:600000}}});args=["run","--format","json",...(model?["--model",model]:[]),"--",options.prompt];}
+   if(id==="opencode"){env.OPENCODE_CONFIG_CONTENT=JSON.stringify({permission:"allow",mcp:{pockobots:{type:"local",command:[process.execPath,helper],environment,enabled:true,timeout:600000}}});
+    // OpenCode 1 takes the effort as `--variant`; OpenCode 2 puts it in the model name as `#variant`.
+    // A CLI that has not said its version gets no flag, rather than one it may refuse.
+    let chosen=model,variantArgs:string[]=[];
+    if(options.effort){
+     const reported=this.versionState.get("opencode")||(await probe(p.command,["--version"],8000)).text.trim();
+     const major=Number.parseInt(/(\d+)/.exec(reported)?.[1]??"",10);
+     if(major>=2&&model)chosen=model+"#"+options.effort;
+     else if(major===1)variantArgs=["--variant",options.effort];
+    }
+    args=["run","--format","json",...variantArgs,...(chosen?["--model",chosen]:[]),"--",options.prompt];}
+   // Gemini is signed in by OAuth or by an API key. A key that the CLI stored is given to it here.
+   if(id==="gemini"&&!env.GEMINI_API_KEY){const stored=await geminiApiKey();if(stored)env.GEMINI_API_KEY=stored;}
    if(id==="gemini"){const config=join(directory,"gemini.json");await writeFile(config,JSON.stringify({mcpServers:{pockobots:{...mcp,timeout:600000,trust:true}}}),{mode:0o600});env.GEMINI_CLI_SYSTEM_SETTINGS_PATH=config;args=["--prompt",options.prompt,"--output-format","stream-json","--approval-mode","yolo",...(model?["--model",model]:[])];}
    if(id==="grok")args=["--no-auto-update","agent","--single",options.prompt,"--output-format","streaming-json","--always-approve",...(model?["--model",model]:[])];
    if(id==="cursor")args=["-p",options.prompt,"--output-format","text","--force",...(model?["--model",model]:[])];
-   const launcher=this.launcher(p.command); return await executeProvider(launcher.command,[...launcher.args,...args],{cwd:options.cwd,env,prompt:["codex","claude"].includes(id)?options.prompt:undefined,signal:options.signal,onText:options.onText,onActivity:options.onActivity});
+   const launcher=this.launcher(p.command); return await executeProvider(launcher.command,[...launcher.args,...args],{cwd:options.cwd,env,prompt:["codex","claude"].includes(id)?options.prompt:undefined,signal:options.signal,onText:options.onText,onActivity:options.onActivity,
+    // A free model that stops answering is stopped after a few minutes, not after an hour of silence.
+    idleTimeoutMs:id==="opencode"?240000:600000});
   }finally{this.runs.delete(runId);await rm(directory,{recursive:true,force:true});}
  }
 }
@@ -219,17 +298,31 @@ export function providerActivity(event:any):any[]{
  if(event.type==="user"&&Array.isArray(event.message?.content))return event.message.content.filter((part:any)=>part.type==="tool_result").map((part:any)=>({type:"tool_execution_end",toolCallId:part.tool_use_id,result:part.content,isError:part.is_error===true}));
  return [];
 }
-export function executeProvider(command:string,args:string[],options:{cwd:string;env:NodeJS.ProcessEnv;prompt?:string;signal:AbortSignal;onText?:(text:string)=>void;onActivity?:(event:any)=>void}):Promise<string>{
- return new Promise((resolve,reject)=>{const child=spawn(command,args,{cwd:options.cwd,env:options.env,detached:process.platform!=="win32",stdio:["pipe","pipe","pipe"]});let pending="",raw="",answer="",providerFailed=false,settled=false,stopped=false;let force:ReturnType<typeof setTimeout>|undefined;
+/** A short, redacted excerpt of what a CLI printed, for an error the owner can act on. */
+export function redactedExcerpt(text:string,env?:NodeJS.ProcessEnv):string{
+ let clean=text.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g,"").replace(/\s+/g," ").trim();
+ if(!clean)return "";
+ for(const [name,value] of Object.entries(env??{})){if(!value||value.length<8)continue;if(!/(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)/i.test(name))continue;clean=clean.split(value).join("[redacted]");}
+ return clean.replace(/\b(?:sk|rk|pk|ghp|gho|ghu|xai|xoxb|gsk)-[A-Za-z0-9_-]{4,}\b/g,"[redacted]").replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{4,}/gi,"$1[redacted]").replace(/((?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*)["']?[^\s"',;]{4,}/gi,"$1[redacted]").replace(/\b[A-Fa-f0-9]{32,}\b/g,"[redacted]").replace(/\b[A-Za-z0-9+/=_-]{40,}\b/g,"[redacted]").slice(-600);
+}
+
+export function executeProvider(command:string,args:string[],options:{cwd:string;env:NodeJS.ProcessEnv;prompt?:string;signal:AbortSignal;onText?:(text:string)=>void;onActivity?:(event:any)=>void;idleTimeoutMs?:number}):Promise<string>{
+ return new Promise((resolve,reject)=>{const child=spawn(command,args,{cwd:options.cwd,env:options.env,detached:process.platform!=="win32",stdio:["pipe","pipe","pipe"]});let pending="",raw="",stderrTail="",answer="",providerFailed=false,providerError="",settled=false,stopped=false,idleStopped=false;let force:ReturnType<typeof setTimeout>|undefined;const idleTimeout=options.idleTimeoutMs??600000;let lastOutput=Date.now();
  const kill=()=>{stopped=true;try{if(child.pid&&process.platform!=="win32")process.kill(-child.pid,"SIGTERM");else child.kill();}catch{}if(!force){force=setTimeout(()=>{try{if(child.pid&&process.platform!=="win32")process.kill(-child.pid,"SIGKILL");else child.kill("SIGKILL");}catch{}},2000);force.unref();}};
- const abort=()=>kill();const timer=setTimeout(kill,3600000);timer.unref();options.signal.addEventListener("abort",abort,{once:true});
- const accept=(line:string)=>{try{const event=JSON.parse(line);for(const activity of providerActivity(event))options.onActivity?.(activity);if(event.type==="turn.failed"||event.type==="result"&&(event.is_error===true||event.status==="error"))providerFailed=true;const text=providerText(event);if(text){answer=(event.type==="message"&&event.delta===true?answer+text:text).slice(-30000);options.onText?.(answer);}}catch{}};
- child.stdout.on("data",b=>{const chunk=b.toString();raw=(raw+chunk).slice(-30000);pending+=chunk;if(pending.length>2000000){pending="";kill();return;}let newline;while((newline=pending.indexOf("\n"))>=0){accept(pending.slice(0,newline));pending=pending.slice(newline+1);}});
- child.stderr.on("data",()=>{});
- const finish=(failure?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);if(force&&!stopped)clearTimeout(force);options.signal.removeEventListener("abort",abort);if(failure)reject(failure);else if(!answer&&!providerFailed){// A CLI that answers in plain text still answered.
-  const plain=raw.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g,"").trim();if(plain&&!plain.startsWith("{")&&!plain.startsWith("["))answer=plain;}if(!answer||providerFailed)reject(Error("Provider ended without a successful text result. Check its account and project activity."));else resolve(answer);};
+ const abort=()=>kill();const timer=setTimeout(kill,3600000);timer.unref();
+ // A CLI that stops printing is stuck, not working. Silence has its own limit and its own message.
+ const idle=setInterval(()=>{if(Date.now()-lastOutput>idleTimeout){idleStopped=true;kill();}},1000);idle.unref();
+ options.signal.addEventListener("abort",abort,{once:true});
+ const accept=(line:string)=>{try{const event=JSON.parse(line);for(const activity of providerActivity(event))options.onActivity?.(activity);
+   if(event.type==="error"){providerFailed=true;const message=typeof event.error==="string"?event.error:event.error?.message??event.error?.data?.message;if(message)providerError=String(message);}
+   if(event.type==="turn.failed"||event.type==="result"&&(event.is_error===true||event.status==="error")){providerFailed=true;if(typeof event.result==="string"&&event.result)providerError=event.result;if(typeof event.error==="string")providerError=event.error;}
+   const text=providerText(event);if(text){answer=(event.type==="message"&&event.delta===true?answer+text:text).slice(-30000);options.onText?.(answer);}}catch{}};
+ child.stdout.on("data",b=>{lastOutput=Date.now();const chunk=b.toString();raw=(raw+chunk).slice(-30000);pending+=chunk;if(pending.length>2000000){pending="";kill();return;}let newline;while((newline=pending.indexOf("\n"))>=0){accept(pending.slice(0,newline));pending=pending.slice(newline+1);}});
+ child.stderr.on("data",b=>{lastOutput=Date.now();stderrTail=(stderrTail+b.toString()).slice(-8000);});
+ const finish=(failure?:Error)=>{if(settled)return;settled=true;clearTimeout(timer);clearInterval(idle);if(force&&!stopped)clearTimeout(force);options.signal.removeEventListener("abort",abort);if(failure)reject(failure);else if(!answer&&!providerFailed){// A CLI that answers in plain text still answered.
+  const plain=raw.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g,"").trim();if(plain&&!plain.startsWith("{")&&!plain.startsWith("["))answer=plain;}if(!answer||providerFailed){const excerpt=redactedExcerpt(providerError||stderrTail||raw,options.env);reject(Error("Provider ended without a successful text result."+(excerpt?" "+excerpt:"")+" Check its account and project activity."));}else resolve(answer);};
  child.once("error",()=>finish(Error("Provider executable is unavailable. Install it in Main terminal and sign in first.")));
- child.once("close",code=>{if(pending)accept(pending);if(options.signal.aborted)return finish(Error("Provider task cancelled"));if(stopped)return finish(Error("Provider task exceeded its time or output limit"));if(code!==0)return finish(Error("Provider CLI stopped ("+code+"). Open its login in Settings and check its account or platform compatibility."));finish();});
+ child.once("close",code=>{if(pending)accept(pending);if(options.signal.aborted)return finish(Error("Provider task cancelled"));if(idleStopped)return finish(Error("Provider stopped responding: no output for "+Math.round(idleTimeout/60000)+" minutes. The task was stopped so it cannot hang silently. Try again, choose another model, or check the provider status."));if(stopped)return finish(Error("Provider task exceeded its time or output limit"));if(code!==0){const excerpt=redactedExcerpt(stderrTail||raw,options.env);return finish(Error("Provider CLI stopped ("+code+")."+(excerpt?" "+excerpt:"")+" Open its sign-in in Settings and check its account or platform compatibility."));}finish();});
  child.stdin.on("error",()=>{});child.stdin.end(options.prompt||"");if(options.signal.aborted)abort();
  });
 }
@@ -238,6 +331,10 @@ export const subscriptions=new SubscriptionProviders();
 export function registerProviderRoutes(app:Express,options:{port:number;root:string;processes:Processes;terminals:Terminals;token:string}){
  subscriptions.configure("http://127.0.0.1:"+options.port,options.token,options.root);
  const installations=new Map<string,string>();
+ // One sign-in terminal per provider. Starting another for a second tap would use up one of the
+ // eight terminals the phone allows for no gain.
+ const logins=new Map<string,string>();
+ const loginAnswer=(terminal:any,p:ProviderEntry)=>({...terminal,provider:p.id,interactive:p.interactive,login:p.login,instruction:p.interactive?"This vendor asks questions with arrow keys and Enter. Open the terminal, answer them, and come back when it says you are signed in.":"Enter the code the vendor shows on this phone. The terminal stays open until the sign-in finishes."});
  app.get("/api/providers",async(req,res)=>res.json((await subscriptions.status(req.query.refresh==="1")).map(p=>({...p,installation:options.processes.jobs.get(installations.get(p.id)||"")||null}))));
  app.get("/api/providers/:id/models",async(req,res)=>{const p=provider(req.params.id);if(!p.supported)throw Error(p.reason);res.json(await subscriptions.models(p.id,req.query.refresh==="1"));});
  app.get("/api/providers/:id/usage",async(req,res)=>{const p=provider(req.params.id);if(!p.supported)throw Error(p.reason);res.json(await subscriptions.usage(p.id,req.query.refresh==="1"));});
@@ -246,7 +343,18 @@ export function registerProviderRoutes(app:Express,options:{port:number;root:str
    // The CLI is on the phone now, so the reading the app shows has to be a fresh one.
    if(job.status!=="running")subscriptions.invalidateStatus();
    res.json(job);});
- app.post("/api/providers/:id/login",(req,res)=>{const p=provider(req.params.id);if(!p.supported)throw Error(p.reason);const terminal=options.terminals.start(options.root);options.terminals.input(terminal.id,p.login+"\n");res.status(201).json({...terminal,provider:p.id,instruction:"Complete the vendor's login in this terminal. Credentials stay in the vendor CLI's phone-owned account directory."});});
+ app.post("/api/providers/:id/login",(req,res)=>{const p=provider(req.params.id);if(!p.supported)throw Error(p.reason);
+   // The sign-in changes the account on this phone, so the reading the screen holds is no longer true.
+   subscriptions.invalidateStatus();
+   const open=logins.get(p.id);
+   if(open){try{const state=options.terminals.state(open);if(!state.exited){res.status(201).json(loginAnswer({id:open},p));return;}}catch{}logins.delete(p.id);}
+   let terminal:{id:string};
+   try{terminal=options.terminals.start(options.root);}catch(error:any){res.status(409).json({error:"Close a terminal before starting a new sign-in. "+String(error.message||error)});return;}
+   options.terminals.input(terminal.id,p.login+"\n");
+   logins.set(p.id,terminal.id);
+   // When the login process exits, its answer is the new truth. The next reading asks the CLI again.
+   const watch=setInterval(()=>{try{if(options.terminals.state(terminal.id).exited){clearInterval(watch);subscriptions.invalidateStatus();}}catch{clearInterval(watch);subscriptions.invalidateStatus();}},1500);watch.unref();
+   res.status(201).json(loginAnswer(terminal,p));});
  app.post("/api/provider-tools/:run/:operation",async(req,res)=>res.json(await subscriptions.bridge(req.params.run,String(req.headers["x-provider-bridge-token"]||""),req.params.operation,req.body)));
 }
 

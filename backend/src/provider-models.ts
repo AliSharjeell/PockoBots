@@ -5,10 +5,31 @@ export interface ProviderModel {
   id: string;
   name: string;
   description: string;
+  /** True when the model can look at an image. The app shows this, and media is sent only then. */
+  vision?: boolean;
 }
 
 /**
- * The models a provider ships with.
+ * Models that can look at an image.
+ *
+ * A model that is not in this list is treated as text-only, because sending an image to a model
+ * that cannot read it is worse than telling the owner the truth about the file path. A model the
+ * owner writes down is their own choice; the app asks them whether it can see images.
+ */
+const VISION_MODEL = /(?:^|[-/])(?:gpt|o[34]|claude|gemini|grok|vl|vision)|vision|super-vl/i;
+
+/** Whether one of a provider's models can see an image. */
+export function modelVision(provider: string, modelId: string): boolean {
+  const id = (modelId || "").trim().toLowerCase();
+  if (!id || id === "default") return provider === "claude" || provider === "gemini" || provider === "codex";
+  if (provider === "claude" || provider === "gemini") return true;
+  if (provider === "grok") return /grok-(?:4|3|2)/i.test(id);
+  if (provider === "codex") return /gpt|o[34]/i.test(id);
+  if (provider === "cursor") return /claude|gpt|gemini|grok/i.test(id);
+  return VISION_MODEL.test(id);
+}
+
+/** The models a provider ships with.
  *
  * These are a safety net, not the source of truth. A signed-in vendor CLI knows its own models and
  * is asked for them over the protocol that CLI speaks, so the lists below only stand in when that
@@ -362,7 +383,8 @@ function runToText(command: string, args: string[], timeoutMs: number, options: 
  * claims a provider said something it did not, so the source says which list is on the screen.
  */
 export function catalogFor(provider: string, discovered: ProviderModel[] | null): ModelCatalog {
-  if (provider === "gemini") return { models: FALLBACK_MODELS.gemini, source: "fallback" };
-  if (discovered && discovered.length) return { models: discovered, source: "cli" };
-  return { models: FALLBACK_MODELS[provider] ?? [], source: "fallback" };
+  const withVision = (models: ProviderModel[]) => models.map(model => ({ ...model, vision: modelVision(provider, model.id) }));
+  if (provider === "gemini") return { models: withVision(FALLBACK_MODELS.gemini), source: "fallback" };
+  if (discovered && discovered.length) return { models: withVision(discovered), source: "cli" };
+  return { models: withVision(FALLBACK_MODELS[provider] ?? []), source: "fallback" };
 }

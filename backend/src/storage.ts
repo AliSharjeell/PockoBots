@@ -55,6 +55,8 @@ export type Settings = {
   apiKey: string;
   contextWindow: number;
   maxTokens: number;
+  /** Set when the owner's own model can look at images. Media is sent only then. */
+  vision?: boolean;
 };
 export const defaults: Settings = {
   provider: "openai",
@@ -77,6 +79,8 @@ export function validateSettings(input: any, previous: Settings): Settings {
         : input.apiKey,
   };
   s.executionProvider ??= "byok"; s.providerModel ??= "default";
+  if (input.vision !== undefined && typeof input.vision !== "boolean") throw Error("Invalid image setting");
+  s.vision = s.vision === true;
   if (!["byok","codex","claude","opencode","gemini","grok","cursor"].includes(s.executionProvider) || typeof s.providerModel !== "string" || s.providerModel.length > 200) throw Error("Invalid execution provider or provider model");
   if (input.clearKey === true) s.apiKey = "";
   if (
@@ -121,6 +125,7 @@ export function validateSettings(input: any, previous: Settings): Settings {
     apiKey: s.apiKey,
     contextWindow: s.contextWindow,
     maxTokens: s.maxTokens,
+    vision: s.vision,
   };
 }
 export function publicSettings(s: Settings) {

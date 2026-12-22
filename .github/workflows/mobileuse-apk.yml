@@ -1,0 +1,64 @@
+name: Build Mobile Use debug APK
+
+# Builds the Mobile Use edition of the fork for a real phone (arm64-v8a) and
+# publishes the APK as a release asset, so it can be downloaded and installed.
+on:
+  push:
+    branches: [fix/auth-and-features]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mobileuse-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mobileuse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          cmdline-tools-version: '13114758'
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: docker/setup-qemu-action@v3
+      - run: sudo apt-get update && sudo apt-get install -y patchelf
+      - name: Package the arm64 Linux runtime
+        run: python3 runtime/package.py arm64
+      - name: Build the Mobile Use debug APK and run lint
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug -PenableMobileUse -PruntimeAbi=arm64-v8a
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pockobots-mobileuse-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pockobots-mobileuse-lint-report
+          path: android/app/build/reports/lint-results-debug.html
+      - name: Publish the APK as a release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk pockobots-mobileuse-fix.apk
+          if gh release view mobileuse-fix >/dev/null 2>&1; then
+            gh release upload mobileuse-fix pockobots-mobileuse-fix.apk --clobber
+          else
+            gh release create mobileuse-fix pockobots-mobileuse-fix.apk \
+              --title "PockoBots Mobile Use — auth and features fix" \
+              --notes "Mobile Use debug APK (arm64-v8a) with the subscription sign-in fixes and general file attachments. Install it over the old app (same signature) or side-load it fresh." \
+              --target fix/auth-and-features
+          fi

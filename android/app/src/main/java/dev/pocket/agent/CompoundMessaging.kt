@@ -71,6 +71,7 @@ object CompoundMessaging {
         botAccent: String,
         markdown: ChatMarkdown,
         timestamp: Long,
+        attachments: JSONArray?,
         onReply: ReplyCallback
     ) {
         val ctx = activity
@@ -173,6 +174,9 @@ object CompoundMessaging {
                 markdown.set(this, text)
             }
         }
+        if (attachments != null && attachments.length() > 0) {
+            bubbleLayout.addView(attachmentChips(ctx, attachments, isUser, isDark))
+        }
         if (isUser || !ChatCards.render(activity, bubbleLayout, text, markdown)) bubbleLayout.addView(messageText)
 
         // Bottom metadata row: Timestamp
@@ -218,6 +222,52 @@ object CompoundMessaging {
         row.addView(contentCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         thread.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
+    /**
+     * The files of a message, as small chips under its text.
+     *
+     * The file itself stays on the phone in the project's `uploads` folder, so the chip names it
+     * and says what it is instead of carrying a second copy of its bytes.
+     */
+    private fun attachmentChips(context: Context, attachments: JSONArray, isUser: Boolean, isDark: Boolean): LinearLayout {
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(context, 4))
+        }
+        val ink = if (isUser) 0xFFFFFFFF.toInt() else if (isDark) 0xFFE4E4E7.toInt() else 0xFF3F3F46.toInt()
+        val fill = if (isUser) 0x22FFFFFF.toInt() else if (isDark) 0x22FFFFFF.toInt() else 0x11000000.toInt()
+        for (index in 0 until attachments.length()) {
+            val file = attachments.optJSONObject(index) ?: continue
+            val name = file.optString("name").ifEmpty { "file" }
+            val kind = file.optString("kind")
+            val mark = when (kind) {
+                "image" -> "🖼"
+                "video" -> "🎬"
+                "audio" -> "🎧"
+                "pdf" -> "📕"
+                "text" -> "📄"
+                else -> "📎"
+            }
+            val chip = TextView(context).apply {
+                letterSpacing = -0.04f
+                typeface = AgentStyle.font(context)
+                text = "$mark  $name"
+                textSize = 11f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                setTextColor(ink)
+                setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 4))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(context, 8).toFloat()
+                    setColor(fill)
+                }
+            }
+            column.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(context, 2)
+            })
+        }
+        return column
     }
 
     /**
@@ -338,6 +388,7 @@ object CompoundMessaging {
     @JvmStatic
     fun showAttachmentSheet(
         activity: BotsActivity,
+        onAttachFile: ActionCallback,
         onQuickPrompt: PromptCallback,
         onMcpConnect: ActionCallback,
         onClearChat: ActionCallback
@@ -346,6 +397,7 @@ object CompoundMessaging {
         val isDark = AgentStyle.dark
 
         val options = arrayOf(
+            "📎 Attach file (image, video, audio, PDF, document)",
             "⚡ Quick Prompts (Code & Review)",
             "🔌 Connect MCP Tools",
             "📋 Copy Current Conversation",
@@ -356,12 +408,13 @@ object CompoundMessaging {
             .setTitle("Conversation Actions")
             .setItems(options) { _, which ->
                 when (which) {
-                    0 -> showQuickPromptDialog(activity, onQuickPrompt)
-                    1 -> onMcpConnect.run()
-                    2 -> {
+                    0 -> onAttachFile.run()
+                    1 -> showQuickPromptDialog(activity, onQuickPrompt)
+                    2 -> onMcpConnect.run()
+                    3 -> {
                         activity.copyConversation()
                     }
-                    3 -> onClearChat.run()
+                    4 -> onClearChat.run()
                 }
             }
             .setNegativeButton("Cancel", null)

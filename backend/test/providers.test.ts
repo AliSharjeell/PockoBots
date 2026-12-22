@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp,rm,writeFile,chmod } from "node:fs/promises";
+import { mkdir,mkdtemp,rm,writeFile,chmod } from "node:fs/promises";
 import { MobileTasks } from "../src/mobile-tasks.js";
 import http from "node:http";
 import { Workspace } from "../src/workspace.js";
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { Type } from "typebox";
-import { FREE_TIER_PROVIDERS, SubscriptionProviders, executeProvider, installCommand, providerCatalog, providerText, registerProviderRoutes } from "../src/providers.js";
+import { FREE_TIER_PROVIDERS, SubscriptionProviders, executeProvider, geminiApiKey, geminiAuthenticated, installCommand, providerCatalog, providerText, registerProviderRoutes, signedInFromOutput } from "../src/providers.js";
 import { Store, defaults, validateSettings } from "../src/storage.js";
 import { FALLBACK_MODELS } from "../src/provider-models.js";
 
@@ -165,4 +165,53 @@ test("OpenCode runs its free models without an account",()=>{
  for(const id of ["codex","claude","gemini","grok","cursor"])assert.equal(FREE_TIER_PROVIDERS.has(id),false,id+" needs an account");
  assert.ok(FALLBACK_MODELS.opencode.length>8);
  assert.ok(FALLBACK_MODELS.opencode.every(m=>m.id.startsWith("opencode/")));
+});
+
+test("a Gemini API key counts as a signed-in account, like an OAuth token does",async()=>{
+ const home=await mkdtemp(join(tmpdir(),"pocko-gemini-"));const before=process.env.HOME;const beforeKey=process.env.GEMINI_API_KEY;
+ process.env.HOME=home;delete process.env.GEMINI_API_KEY;
+ try{
+  assert.equal(await geminiAuthenticated(),false);
+  await mkdir(join(home,".gemini"),{recursive:true});
+  await writeFile(join(home,".gemini","settings.json"),JSON.stringify({security:{auth:{selectedType:"gemini-api-key"}}}));
+  await writeFile(join(home,".gemini",".env"),"GEMINI_API_KEY=stored-key-123\n");
+  assert.equal(await geminiApiKey(),"stored-key-123");
+  assert.equal(await geminiAuthenticated(),true);
+  await rm(join(home,".gemini",".env"));
+  process.env.GEMINI_API_KEY="env-key-456";
+  assert.equal(await geminiApiKey(),"env-key-456");
+  assert.equal(await geminiAuthenticated(),true);
+  delete process.env.GEMINI_API_KEY;
+  await writeFile(join(home,".gemini","oauth_creds.json"),JSON.stringify({refresh_token:"token"}));
+  assert.equal(await geminiAuthenticated(),true);
+ }finally{process.env.HOME=before;if(beforeKey===undefined)delete process.env.GEMINI_API_KEY;else process.env.GEMINI_API_KEY=beforeKey;await rm(home,{recursive:true,force:true});}
+});
+
+test("a sign-in state that nobody reported stays unknown instead of signed out",async()=>{
+ assert.equal(signedInFromOutput(""),null);
+ assert.equal(signedInFromOutput("Not logged in. Run grok login."),false);
+ assert.equal(signedInFromOutput("Signed in as dev@example.com"),true);
+ assert.equal(signedInFromOutput("Account: dev@example.com"),true);
+ assert.equal(signedInFromOutput("Fetching status..."),null);
+ // A CLI that never answers is unknown, so the screen keeps checking.
+ const slow=await new SubscriptionProviders(()=>({command:process.execPath,args:[]})).status(true);
+ assert.ok(Array.isArray(slow));
+});
+
+test("a provider's own words on stderr reach the error, with secrets redacted",async()=>{
+ const secret="sk-live-abcdef1234567890";
+ process.env.POCKO_TEST_SECRET_KEY=secret;
+ try{
+  await assert.rejects(
+   executeProvider(process.execPath,["-e",`console.error("auth failed for ${secret}");process.exit(2)`],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal}),
+   (error:any)=>{const message=String(error.message);assert.match(message,/Provider CLI stopped \(2\)/);assert.match(message,/auth failed for/);assert.doesNotMatch(message,/sk-live-abcdef/);return true;}
+  );
+ }finally{delete process.env.POCKO_TEST_SECRET_KEY;}
+});
+
+test("an error event is a failure and silence is stopped with a clear message",async()=>{
+ await assert.rejects(executeProvider(process.execPath,["-e",'console.log(JSON.stringify({type:"error",error:{message:"Free usage limit reached"}}))'],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal}),/Free usage limit reached/);
+ const started=Date.now();
+ await assert.rejects(executeProvider(process.execPath,["-e","setInterval(()=>{},1000)"],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal,idleTimeoutMs:300}),/stopped responding: no output/);
+ assert.ok(Date.now()-started<15000,"the idle stop is timely");
 });

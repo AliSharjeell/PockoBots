@@ -574,6 +574,7 @@ fun ModernSubscriptionsContent(
     onSignIn: (String) -> Unit,
     onUse: (String, String) -> Unit,
     onRetry: () -> Unit,
+    onRefresh: () -> Unit,
     onRefreshUsage: () -> Unit,
     onOpenDocs: (String) -> Unit
 ) {
@@ -701,6 +702,22 @@ fun ModernSubscriptionsContent(
                             )
                         }
                     }
+                    // Asking the CLI again is how a slow sign-in check, or a login made in the
+                    // terminal, reaches the screen.
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Check ${selected.name} again",
+                        tint = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onRefresh
+                            )
+                            .padding(7.dp)
+                    )
                     if (selected.docs.isNotEmpty()) {
                         Icon(
                             imageVector = Icons.Rounded.OpenInNew,
@@ -902,7 +919,8 @@ object ModernSubscriptions {
                     onInstall = { controller.install(it) },
                     onSignIn = { controller.signIn(it) },
                     onUse = { id, model -> controller.use(id, model) },
-                    onRetry = { controller.load() },
+                    onRetry = { controller.load(true) },
+                    onRefresh = { controller.load(true) },
                     onRefreshUsage = { controller.loadUsage(controller.selectedId.value, true) },
                     onOpenDocs = { controller.openDocs(it) }
                 )
@@ -936,12 +954,20 @@ class SubscriptionsController(
     private var installEpoch = 0
     /** How many times the list is read again while a sign-in state is still unknown. */
     private var signInReads = 0
+    /** How many times the list is read again after a sign-in was started here. */
+    private var signInWatch = 0
 
-    fun load() {
+    /**
+     * Reads the provider list.
+     *
+     * A plain read may come from the backend's minute-old cache. A read the owner asked for asks
+     * every CLI again, so Retry and Refresh show what is true now, not what was true a minute ago.
+     */
+    fun load(refresh: Boolean = false) {
         val current = ++epoch
         loading.value = true
         error.value = ""
-        app.marketplaceRequest("GET", "/providers", null, { value ->
+        app.marketplaceRequest("GET", "/providers" + if (refresh) "?refresh=1" else "", null, { value ->
             if (current != epoch) return@marketplaceRequest
             loading.value = false
             val list = (value as? JSONArray) ?: JSONArray()
@@ -1022,7 +1048,7 @@ class SubscriptionsController(
      * The install state of a card is kept: the reading says nothing about it.
      */
     private fun refreshProviders() {
-        app.marketplaceRequest("GET", "/providers", null, { value ->
+        app.marketplaceRequest("GET", "/providers?refresh=1", null, { value ->
             val list = (value as? JSONArray) ?: return@marketplaceRequest
             val fresh = (0 until list.length()).mapNotNull { index ->
                 (list.optJSONObject(index) ?: return@mapNotNull null).let(::parseProvider)
@@ -1042,11 +1068,19 @@ class SubscriptionsController(
         }, { })
     }
 
-    /** Reads the list again in a moment, until every sign-in state is known. */
+    /**
+     * Reads the list again in a moment, and keeps reading until every sign-in state is known.
+     *
+     * A vendor CLI can take half a minute to answer on a phone. A fixed number of reads would give
+     * up on that and leave "checking" on the screen for ever, so the wait grows but never stops.
+     */
     private fun scheduleSignInRead() {
-        if (signInReads >= 5) return
+        if (!providers.value.any { it.installed && !it.signInKnown }) return
+        val wait = minOf(4000L + signInReads * 2000L, 15000L)
         signInReads++
-        app.mainHandler().postDelayed({ refreshProviders() }, 4000)
+        app.mainHandler().postDelayed({
+            if (providers.value.any { it.installed && !it.signInKnown }) refreshProviders()
+        }, wait)
     }
 
     /** Picks a provider and asks its CLI which models it can run. */
@@ -1124,9 +1158,37 @@ class SubscriptionsController(
         app.marketplaceRequest("POST", "/providers/$id/login", app.json(), { value ->
             val terminal = value as? JSONObject ?: return@marketplaceRequest
             onSignInTerminal.accept(terminal)
+            watchSignIn(id)
         }, { message ->
             update(id) { it.copy(installOutput = message ?: "Sign-in could not start.") }
         })
+    }
+
+    /**
+     * Reads the provider again until its CLI reports the new account.
+     *
+     * The terminal that signs in is outside this screen, so the screen has to ask. It stops as
+     * soon as the answer arrives, and it does not ask for ever.
+     */
+    private fun watchSignIn(id: String) {
+        if (++signInWatch > 100) return
+        app.mainHandler().postDelayed({
+            app.marketplaceRequest("GET", "/providers?refresh=1", null, { value ->
+                val list = value as? JSONArray ?: return@marketplaceRequest
+                val fresh = (0 until list.length()).mapNotNull { index ->
+                    (list.optJSONObject(index) ?: return@mapNotNull null).let(::parseProvider)
+                }
+                providers.value = providers.value.map { current ->
+                    fresh.firstOrNull { it.id == current.id } ?: current
+                }
+                val provider = providers.value.firstOrNull { it.id == id }
+                if (provider != null && provider.authenticated) {
+                    signInWatch = 0
+                    loading.value = false
+                    if (selectedId.value == id) loadUsage(id, true)
+                } else watchSignIn(id)
+            }, { watchSignIn(id) })
+        }, if (signInWatch < 3) 2000L else 4000L)
     }
 
     /** Makes this provider the one every bot runs on, with the model that was chosen. */
@@ -1253,6 +1315,7 @@ private fun PreviewSubscriptionsDark() {
             onSignIn = {},
             onUse = { _, _ -> },
             onRetry = {},
+            onRefresh = {},
             onRefreshUsage = {},
             onOpenDocs = {}
         )

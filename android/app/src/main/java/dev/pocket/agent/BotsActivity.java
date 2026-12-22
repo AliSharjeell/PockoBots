@@ -22,6 +22,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private String replyQuote="",homeSearchQuery="",pendingRead="";
     private final ArrayList<String> messageRows=new ArrayList<>();private View jumpToLatest;private MarketplaceUi marketplaceUi;private WorkingAvatarView headerAvatar;private AgentIcon composerAction;private boolean chatBusy;private JSONObject currentJob;
     private int pendingMotion=0,navigationEpoch=0;private boolean animatePage;private BotWorkspace workspace;private ChatMarkdown markdown;private final Runnable poll=()->refresh(false);
+    /** Files picked for the next message, before it is sent. */
+    private final ArrayList<PendingAttachment> pendingAttachments=new ArrayList<>();
+    private LinearLayout attachmentStrip;private androidx.activity.result.ActivityResultLauncher<String[]> filePicker;
     /** The provider and model lists of the chat menu, kept so a tap on them shows something at once. */
     private JSONArray providerList;private JSONObject modelCatalogue;private String modelCatalogueProvider="";
     interface Result {void done(Object value)throws Exception;}
@@ -93,7 +96,10 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         loading.addView(center,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         setContentView(loading);
     }
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}showLoadingScreen("Starting your local bots...");}
+    @Override public void onCreate(Bundle saved){
+        // The owner picks any file: an image, a video, a recording, a PDF, a document, or a text file.
+        filePicker=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),this::addAttachments);
+        super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}showLoadingScreen("Starting your local bots...");}
     @Override protected void onSaveInstanceState(Bundle out){out.putString("bot",selected);out.putString("screen",screen);out.putString("homeSearch",homeSearchQuery);super.onSaveInstanceState(out);}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(oauthReturn(intent)){selected="";screen="Marketplace";if(api!=null)showScreen("Marketplace");return;}String id=intent.getStringExtra("botId");if(id!=null&&id.matches("[0-9a-f-]{36}")){if(api==null)selected=id;else open(id);}}
     @Override protected void onResume(){super.onResume();visible=true;foreground=true;if(BotLocationService.enabled(this)){if(BotLocationService.permitted(this))try{BotLocationService.enable(this);}catch(RuntimeException ignored){}else BotLocationService.disable(this);}getSharedPreferences("bot-runtime",0).edit().putBoolean("enabled",true).apply();startForegroundService(new Intent(this,RuntimeService.class).putExtra("botsEnabled",true));connect();}
@@ -252,13 +258,20 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         replyBanner.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,16,true));
         bottomBarContainer.addView(replyBanner,new LinearLayout.LayoutParams(-1,-2));
 
+        // The files of the message that is being written, each with a way to remove it.
+        attachmentStrip=row();
+        attachmentStrip.setVisibility(View.GONE);
+        attachmentStrip.setPadding(dp(6),dp(4),dp(6),dp(4));
+        bottomBarContainer.addView(attachmentStrip,new LinearLayout.LayoutParams(-1,-2));
+        renderAttachmentChips();
+
         LinearLayout bottomRow=row();
         bottomRow.setGravity(Gravity.CENTER_VERTICAL);
         bottomRow.setPadding(0,dp(4),0,dp(2));
 
         // Left: Cupertino frosted '+' action button
         AgentIcon attach=new AgentIcon(this,"plus","Conversation actions",()->{
-            CompoundMessaging.showAttachmentSheet(this,prompt->{
+            CompoundMessaging.showAttachmentSheet(this,this::pickFiles,prompt->{
                 if(composer!=null)composer.setText(prompt);
             },this::selectConnections,()->{
                 new AlertDialog.Builder(this).setTitle("Clear messages").setMessage("Clear message history for this bot?").setPositiveButton("Clear",(d,w)->{
@@ -474,14 +487,17 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("Bot conversation",text.toString()));Toast.makeText(this,"Conversation copied",Toast.LENGTH_SHORT).show();
     }
     private void send(){
-        String value=composer.getText().toString().trim();if(value.isEmpty())return;
+        String value=composer.getText().toString().trim();if(value.isEmpty()&&pendingAttachments.isEmpty())return;
         if(state.optJSONObject("settings").optString("executionProvider","byok").equals("byok")&&!state.optJSONObject("settings").optBoolean("hasActiveKey",state.optJSONObject("settings").optBoolean("hasKey"))){
             new AlertDialog.Builder(this).setTitle("Connect your model").setMessage("Save your BYOK connection before sending tasks. Your draft will be kept.").setPositiveButton("Open settings",(d,n)->showScreen("Settings")).setNegativeButton("Cancel",null).show();
             return;
         }
         String id=selected;
-        request("POST","/bots/"+id+"/messages",json("text",replyQuote.isEmpty()?value:replyQuote+"\n\n"+value),v->{
+        JSONObject payload=json("text",replyQuote.isEmpty()?value:replyQuote+"\n\n"+value);
+        try{if(!pendingAttachments.isEmpty())payload.put("attachments",FileAttachments.toJson(pendingAttachments));}catch(Exception e){error(e);return;}
+        request("POST","/bots/"+id+"/messages",payload,v->{
             replyQuote="";if(replyBanner!=null){replyBanner.setVisibility(View.GONE);replyBanner.removeAllViews();}
+            pendingAttachments.clear();renderAttachmentChips();
             if(id.equals(selected)&&composer!=null){composer.setText("");if(chatScroll!=null)chatScroll.latest();}
             draft="";getSharedPreferences("bot-chats",0).edit().remove("draft-"+id).apply();
             request("POST","/bots/"+id+"/resume",json(),r->refresh(false));
@@ -510,11 +526,12 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         bubble(value,user,true,true);
     }
     private void bubble(String value,boolean user,boolean isFirst,boolean isLast){bubble(value,user,isFirst,isLast,System.currentTimeMillis());}
-    private void bubble(String value,boolean user,boolean isFirst,boolean isLast,long time){
+    private void bubble(String value,boolean user,boolean isFirst,boolean isLast,long time){bubble(value,user,isFirst,isLast,time,null);}
+    private void bubble(String value,boolean user,boolean isFirst,boolean isLast,long time,JSONArray attachments){
         String botName=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("name"):"";
         String botAvatar=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("avatar",""):"";
         String botAccent=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("accent","#007AFF"):"#007AFF";
-        CompoundMessaging.renderBubble(this,thread,value,user,isFirst,isLast,botName,botAvatar,botAccent,markdown,time,(author,snippet)->{
+        CompoundMessaging.renderBubble(this,thread,value,user,isFirst,isLast,botName,botAvatar,botAccent,markdown,time,attachments,(author,snippet)->{
             setReplyQuote(author,snippet);
         });
     }
@@ -533,7 +550,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                 boolean isUser=message.optString("role").equals("user");
                 boolean isFirst=i==0||!messages.optJSONObject(i-1).optString("role").equals(message.optString("role"));
                 boolean isLast=i==messages.length()-1||!messages.optJSONObject(i+1).optString("role").equals(message.optString("role"));
-                bubble(message.optString("text"),isUser,isFirst,isLast,message.optLong("time"));
+                bubble(message.optString("text"),isUser,isFirst,isLast,message.optLong("time"),message.optJSONArray("attachments"));
             }
         }
         JSONObject session=detail.optJSONObject("session");
@@ -650,8 +667,65 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         View panel=GlassControls.wrap(activity,20f,false);LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(!working&&!expanded?Math.min(dp(280),getResources().getDisplayMetrics().widthPixels-dp(72)):-1,-2);size.gravity=Gravity.CENTER_HORIZONTAL;size.setMargins(dp(12),dp(6),dp(12),dp(10));thread.addView(panel,size);
     }
     private void updateComposerAction(){
-        if(composerAction==null||composer==null)return;boolean text=!composer.getText().toString().trim().isEmpty(),stop=chatBusy&&!text;composerAction.setSymbol(stop?"stop":"send");composerAction.setContentDescription(stop?"Stop current task":"Send to bot");composerAction.setEnabled(stop||text);
+        if(composerAction==null||composer==null)return;boolean text=!composer.getText().toString().trim().isEmpty()||!pendingAttachments.isEmpty(),stop=chatBusy&&!text;composerAction.setSymbol(stop?"stop":"send");composerAction.setContentDescription(stop?"Stop current task":"Send to bot");composerAction.setEnabled(stop||text);
     }
+    /** Opens the phone's own document and photo picker. */
+    private void pickFiles(){
+        try{
+            filePicker.launch(FileAttachments.pickerTypes());
+        }catch(Exception e){error(e);}
+    }
+
+    /** Reads the picked files, shrinks images, and shows what will be sent. */
+    private void addAttachments(List<Uri> uris){
+        if(uris==null||uris.isEmpty())return;
+        io.execute(()->{
+            ArrayList<PendingAttachment> fresh=new ArrayList<>();final String[] failure={null};
+            for(Uri uri:uris){
+                if(pendingAttachments.size()+fresh.size()>=FileAttachments.MAX_FILES){failure[0]="Attach at most "+FileAttachments.MAX_FILES+" files to one message";break;}
+                try{fresh.add(FileAttachments.read(this,uri));}
+                catch(IllegalArgumentException e){failure[0]=e.getMessage();}
+                catch(Exception e){failure[0]="That file could not be read";}
+            }
+            main.post(()->{
+                pendingAttachments.addAll(fresh);
+                renderAttachmentChips();
+                updateComposerAction();
+                if(failure[0]!=null)Toast.makeText(this,failure[0],Toast.LENGTH_LONG).show();
+                else if(!fresh.isEmpty())Toast.makeText(this,fresh.size()+(fresh.size()==1?" file attached":" files attached"),Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
+
+    /** Draws the chips of the files that will travel with the next message. */
+    private void renderAttachmentChips(){
+        if(attachmentStrip==null)return;
+        attachmentStrip.removeAllViews();
+        attachmentStrip.setVisibility(pendingAttachments.isEmpty()?View.GONE:View.VISIBLE);
+        HorizontalScrollView scroll=new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips=row();
+        scroll.addView(chips);
+        attachmentStrip.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
+        for(int i=0;i<pendingAttachments.size();i++){
+            PendingAttachment file=pendingAttachments.get(i);
+            LinearLayout chip=row();
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setPadding(dp(10),dp(6),dp(6),dp(6));
+            chip.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,16,true));
+            TextView label=text((file.getKind().equals("image")?"🖼 ":"📎 ")+file.getName(),12);
+            label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);label.setMaxWidth(dp(190));
+            chip.addView(label);
+            TextView remove=text("✕",13);remove.setContentDescription("Remove "+file.getName());remove.setPadding(dp(8),0,dp(6),0);
+            chip.addView(remove);
+            LinearLayout.LayoutParams chipParams=new LinearLayout.LayoutParams(-2,-2);
+            chipParams.setMargins(0,0,dp(6),0);
+            chips.addView(chip,chipParams);
+            int index=i;
+            remove.setOnClickListener(v->{pendingAttachments.remove(index);renderAttachmentChips();updateComposerAction();});
+        }
+    }
+
     private void handleComposerAction(){
         if(chatBusy&&composer!=null&&composer.getText().toString().trim().isEmpty()){if(currentJob!=null)request("POST","/bots/"+selected+"/jobs/"+currentJob.optString("id")+"/cancel",json(),value->refresh(false));}else send();
     }
