@@ -1,0 +1,1021 @@
++ ls -l /dev/kvm
+crw-rw-rw- 1 root kvm 10, 232 Dec 23 04:28 /dev/kvm
++ yes
++ sdkmanager --licenses
+yes: standard output: Broken pipe
++ sdkmanager --install 'platforms;android-30' 'system-images;android-30;google_apis;x86_64' emulator
+Loading package information...                                                  Loading local repository...                                                     [                                       ] 3% Loading local repository...        [                                       ] 3% Fetch remote repository...         [=                                      ] 3% Fetch remote repository...         [=                                      ] 4% Fetch remote repository...         [=                                      ] 5% Fetch remote repository...         [==                                     ] 5% Fetch remote repository...         [==                                     ] 6% Fetch remote repository...         [==                                     ] 7% Fetch remote repository...         [==                                     ] 7% Computing updates...               [===                                    ] 8% Computing updates...               [===                                    ] 10% Computing updates...              [===                                    ] 10% Installing Android Emulator       [===                                    ] 10% Downloading emulator-linux_x64-169[====                                   ] 10% Downloading emulator-linux_x64-169[====                                   ] 11% Downloading emulator-linux_x64-169[====                                   ] 12% Downloading emulator-linux_x64-169[=====                                  ] 13% Downloading emulator-linux_x64-169[=====                                  ] 14% Downloading emulator-linux_x64-169[=====                                  ] 15% Downloading emulator-linux_x64-169[======                                 ] 15% Downloading emulator-linux_x64-169[======                                 ] 16% Downloading emulator-linux_x64-169[======                                 ] 17% Downloading emulator-linux_x64-169[=======                                ] 18% Downloading emulator-linux_x64-169[=======                                ] 18% Unzipping...                      [=======                                ] 18% Unzipping... emulator/            [=======                                ] 18% Unzipping... emulator/resources/  [=======                                ] 18% Unzipping... emulator/qsn         [=======                                ] 18% Unzipping... emulator/emulator    [=======                                ] 18% Unzipping... emulator/netsimd     [=======                                ] 18% Unzipping... emulator/bin64/      [=======                                ] 18% Unzipping... emulator/qemu/       [=======                                ] 18% Unzipping... emulator/NOTICE.txt  [=======                                ] 18% Unzipping... emulator/crashpad_han[=======                                ] 18% Unzipping... emulator/source.prope[=======                                ] 18% Unzipping... emulator/nimble_bridg[=======                                ] 18% Unzipping... emulator/LICENSE     [=======                                ] 18% Unzipping... emulator/lib/        [=======                                ] 18% Unzipping... emulator/qemu-img    [=======                                ] 18% Unzipping... emulator/include/    [=======                                ] 18% Unzipping... emulator/NOTICE.csv  [=======                                ] 18% Unzipping... emulator/lib64/      [=======                                ] 18% Unzipping... emulator/emulator-che[=======                                ] 18% Unzipping... emulator/crashreport [=======                                ] 18% Unzipping... emulator/mksdcard    [=======                                ] 18% Unzipping... emulator/resources/To[=======                                ] 18% Unzipping... emulator/resources/de[=======                                ] 18% Unzipping... emulator/resources/To[=======                                ] 18% Unzipping... emulator/resources/de[=======                                ] 18% Unzipping... emulator/resources/To[=======                                ] 18% Unzipping... emulator/resources/ma[=======                                ] 18% Unzipping... emulator/resources/de[=======                                ] 18% Unzipping... emulator/resources/sk[=======                                ] 18% Unzipping... emulator/resources/de[=======                                ] 18% Unzipping... emulator/resources/ma[=======                                ] 18% Unzipping... emulator/resources/po[=======                                ] 18% Unzipping... emulator/resources/ma[=======                                ] 18% Unzipping... emulator/resources/sk[=======                                ] 18% Unzipping... emulator/resources/ma[=======                                ] 18% Unzipping... emulator/bin64/e2fsck[=======                                ] 18% Unzipping... emulator/bin64/fsck.e[=======                                ] 18% Unzipping... emulator/bin64/tune2f[=======                                ] 18% Unzipping... emulator/bin64/resize[=======                                ] 18% Unzipping... emulator/bin64/mkfs.e[=======                                ] 18% Unzipping... emulator/qemu/linux-x[=======                                ] 19% Unzipping... emulator/qemu/linux-x[=======                                ] 20% Unzipping... emulator/qemu/linux-x[========                               ] 20% Unzipping... emulator/qemu/linux-x[========                               ] 20% Unzipping... emulator/lib/emulator[========                               ] 20% Unzipping... emulator/lib/rtc_serv[========                               ] 20% Unzipping... emulator/lib/advanced[========                               ] 20% Unzipping... emulator/lib/cmake/  [========                               ] 20% Unzipping... emulator/lib/emulator[========                               ] 20% Unzipping... emulator/lib/control_[========                               ] 20% Unzipping... emulator/lib/emulated[========                               ] 20% Unzipping... emulator/lib/rtc_serv[========                               ] 20% Unzipping... emulator/lib/emu-orig[========                               ] 20% Unzipping... emulator/lib/hardware[========                               ] 20% Unzipping... emulator/lib/pkgconfi[========                               ] 20% Unzipping... emulator/lib/pc-bios/[========                               ] 20% Unzipping... emulator/lib/snapshot[========                               ] 20% Unzipping... emulator/lib/adb_serv[========                               ] 20% Unzipping... emulator/lib/hostapd.[========                               ] 20% Unzipping... emulator/lib/grpc_end[========                               ] 20% Unzipping... emulator/lib/ca-bundl[========                               ] 20% Unzipping... emulator/lib/ui_contr[========                               ] 20% Unzipping... emulator/lib/snapshot[========                               ] 20% Unzipping... emulator/lib/ice_conf[========                               ] 20% Unzipping... emulator/lib/libflatb[========                               ] 20% Unzipping... emulator/lib/emulator[========                               ] 20% Unzipping... emulator/lib/waterfal[========                               ] 20% Unzipping... emulator/lib/emulated[========                               ] 20% Unzipping... emulator/lib/cmake/fl[========                               ] 20% Unzipping... emulator/lib/pkgconfi[========                               ] 20% Unzipping... emulator/lib/pc-bios/[========                               ] 20% Unzipping... emulator/include/flat[========                               ] 20% Unzipping... emulator/lib64/libgli[========                               ] 20% Unzipping... emulator/lib64/libpro[========                               ] 20% Unzipping... emulator/lib64/qt/   [========                               ] 20% Unzipping... emulator/lib64/liband[========                               ] 21% Unzipping... emulator/lib64/liband[========                               ] 21% Unzipping... emulator/lib64/libgfx[========                               ] 21% Unzipping... emulator/lib64/gles_l[========                               ] 21% Unzipping... emulator/lib64/liband[========                               ] 21% Unzipping... emulator/lib64/vulkan[========                               ] 21% Unzipping... emulator/lib64/gles_s[========                               ] 21% Unzipping... emulator/lib64/libemu[========                               ] 21% Unzipping... emulator/lib64/libpro[========                               ] 21% Unzipping... emulator/lib64/liband[========                               ] 21% Unzipping... emulator/lib64/libtcm[========                               ] 21% Unzipping... emulator/lib64/libima[========                               ] 21% Unzipping... emulator/lib64/libc++[========                               ] 21% Unzipping... emulator/lib64/liband[========                               ] 21% Unzipping... emulator/lib64/libabs[========                               ] 21% Unzipping... emulator/lib64/gles_a[========                               ] 21% Unzipping... emulator/lib64/libsha[========                               ] 21% Unzipping... emulator/lib64/libc++[========                               ] 21% Unzipping... emulator/lib64/qt/res[========                               ] 21% Unzipping... emulator/lib64/qt/lib[========                               ] 21% Unzipping... emulator/lib64/qt/tra[========                               ] 21% Unzipping... emulator/lib64/qt/plu[========                               ] 21% Unzipping... emulator/lib64/qt/res[========                               ] 21% Unzipping... emulator/lib64/qt/lib[========                               ] 22% Unzipping... emulator/lib64/qt/lib[=========                              ] 23% Unzipping... emulator/lib64/qt/lib[=========                              ] 23% Unzipping... emulator/lib64/qt/tra[=========                              ] 24% Unzipping... emulator/lib64/qt/tra[=========                              ] 24% Unzipping... emulator/lib64/qt/plu[=========                              ] 24% Unzipping... emulator/lib64/gles_l[=========                              ] 24% Unzipping... emulator/lib64/vulkan[=========                              ] 25% Unzipping... emulator/lib64/vulkan[=========                              ] 25% Unzipping... emulator/lib64/gles_s[=========                              ] 25% Unzipping... emulator/lib64/gles_a[===============                        ] 40% Unzipping... emulator/lib64/gles_a[===============                        ] 40% Installing Google APIs Intel x86_6[===============                        ] 40% Downloading x86_64-30_r16.zip... e[================                       ] 40% Downloading x86_64-30_r16.zip... e[================                       ] 41% Downloading x86_64-30_r16.zip... e[================                       ] 42% Downloading x86_64-30_r16.zip... e[=================                      ] 43% Downloading x86_64-30_r16.zip... e[=================                      ] 44% Downloading x86_64-30_r16.zip... e[=================                      ] 45% Downloading x86_64-30_r16.zip... e[==================                     ] 45% Downloading x86_64-30_r16.zip... e[==================                     ] 46% Downloading x86_64-30_r16.zip... e[==================                     ] 47% Downloading x86_64-30_r16.zip... e[==================                     ] 48% Downloading x86_64-30_r16.zip... e[==================                     ] 48% Unzipping... emulator/lib64/gles_a[==================                     ] 48% Unzipping... x86_64/NOTICE.txt    [===================                    ] 48% Unzipping... x86_64/NOTICE.txt    [===================                    ] 48% Unzipping... x86_64/VerifiedBootPa[===================                    ] 48% Unzipping... x86_64/advancedFeatur[===================                    ] 48% Unzipping... x86_64/build.prop    [===================                    ] 48% Unzipping... x86_64/encryptionkey.[===================                    ] 48% Unzipping... x86_64/kernel-ranchu [===================                    ] 48% Unzipping... x86_64/ramdisk.img   [===================                    ] 48% Unzipping... x86_64/source.propert[===================                    ] 48% Unzipping... x86_64/system.img    [===================                    ] 49% Unzipping... x86_64/system.img    [===================                    ] 50% Unzipping... x86_64/system.img    [====================                   ] 50% Unzipping... x86_64/system.img    [====================                   ] 51% Unzipping... x86_64/system.img    [====================                   ] 52% Unzipping... x86_64/system.img    [=====================                  ] 53% Unzipping... x86_64/system.img    [=====================                  ] 54% Unzipping... x86_64/system.img    [=====================                  ] 55% Unzipping... x86_64/system.img    [=====================                  ] 55% Unzipping... x86_64/userdata.img  [=====================                  ] 55% Unzipping... x86_64/vendor.img    [=====================                  ] 55% Unzipping... x86_64/data/local.pro[=====================                  ] 55% Unzipping... x86_64/data/misc/apns[=====================                  ] 55% Unzipping... x86_64/data/misc/emul[=====================                  ] 55% Unzipping... x86_64/data/misc/gcec[=====================                  ] 55% Unzipping... x86_64/data/misc/wifi[=====================                  ] 55% Unzipping... x86_64/data/system/di[===========================            ] 70% Unzipping... x86_64/data/system/di[===========================            ] 70% Installing Android SDK Platform 30[===========================            ] 70% Downloading platform-30_r03.zip...[============================           ] 70% Downloading platform-30_r03.zip...[============================           ] 71% Downloading platform-30_r03.zip...[============================           ] 72% Downloading platform-30_r03.zip...[=============================          ] 73% Downloading platform-30_r03.zip...[=============================          ] 74% Downloading platform-30_r03.zip...[=============================          ] 75% Downloading platform-30_r03.zip...[==============================         ] 75% Downloading platform-30_r03.zip...[==============================         ] 76% Downloading platform-30_r03.zip...[==============================         ] 77% Downloading platform-30_r03.zip...[==============================         ] 77% Unzipping... x86_64/data/system/di[==============================         ] 77% Unzipping... android-11/          [==============================         ] 77% Unzipping... android-11/android.ja[===============================        ] 78% Unzipping... android-11/android.ja[===============================        ] 79% Unzipping... android-11/android.ja[===============================        ] 80% Unzipping... android-11/android.ja[================================       ] 80% Unzipping... android-11/android.ja[================================       ] 80% Unzipping... android-11/optional/ [================================       ] 80% Unzipping... android-11/optional/a[================================       ] 80% Unzipping... android-11/optional/o[================================       ] 80% Unzipping... android-11/optional/a[================================       ] 80% Unzipping... android-11/optional/o[================================       ] 80% Unzipping... android-11/templates/[================================       ] 80% Unzipping... android-11/core-for-s[================================       ] 81% Unzipping... android-11/core-for-s[================================       ] 81% Unzipping... android-11/build.prop[================================       ] 81% Unzipping... android-11/android-st[================================       ] 81% Unzipping... android-11/uiautomato[================================       ] 81% Unzipping... android-11/source.pro[================================       ] 81% Unzipping... android-11/data/     [================================       ] 81% Unzipping... android-11/data/servi[================================       ] 81% Unzipping... android-11/data/NOTIC[================================       ] 81% Unzipping... android-11/data/widge[================================       ] 81% Unzipping... android-11/data/broad[================================       ] 81% Unzipping... android-11/data/api-v[================================       ] 81% Unzipping... android-11/data/featu[================================       ] 81% Unzipping... android-11/data/annot[================================       ] 81% Unzipping... android-11/data/res/ [================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/l[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/m[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/a[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/d[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/x[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/l[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/l[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/r[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/x[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/r[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/a[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/r[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/c[================================       ] 81% Unzipping... android-11/data/res/v[================================       ] 81% Unzipping... android-11/data/res/d[================================       ] 82% Unzipping... android-11/data/res/d[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/t[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/x[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/l[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/d[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/d[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/m[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/c[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/x[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/d[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/m[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/r[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/i[================================       ] 82% Unzipping... android-11/data/res/v[================================       ] 82% Unzipping... android-11/data/res/d[================================       ] 82% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/m[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/d[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/d[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/d[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/d[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/d[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/d[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/x[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/d[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/d[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/a[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/r[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/m[=================================      ] 83% Unzipping... android-11/data/res/x[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/a[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 83% Unzipping... android-11/data/res/i[=================================      ] 83% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/r[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/r[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/r[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/l[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/l[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/d[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/l[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/m[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/r[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/d[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/l[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/l[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/d[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/l[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/c[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/r[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/d[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/m[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/d[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/m[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/r[=================================      ] 84% Unzipping... android-11/data/res/l[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/r[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/d[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/r[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/d[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/res/d[=================================      ] 84% Unzipping... android-11/data/res/v[=================================      ] 84% Unzipping... android-11/data/categ[=================================      ] 84% Unzipping... android-11/data/activ[=================================      ] 84% Unzipping... android-11/sdk.proper[=================================      ] 84% Unzipping... android-11/skins/    [=================================      ] 84% Unzipping... android-11/skins/WXGA[=================================      ] 84% Unzipping... android-11/skins/WQVG[=================================      ] 84% Unzipping... android-11/skins/NOTI[=================================      ] 84% Unzipping... android-11/skins/HVGA[=================================      ] 84% Unzipping... android-11/skins/WVGA[=================================      ] 84% Unzipping... android-11/skins/WQVG[=================================      ] 85% Unzipping... android-11/skins/WQVG[=================================      ] 85% Unzipping... android-11/skins/WVGA[=================================      ] 85% Unzipping... android-11/skins/QVGA[=================================      ] 85% Unzipping... android-11/skins/WXGA[=================================      ] 85% Unzipping... android-11/skins/WSVG[=================================      ] 85% Unzipping... android-11/skins/WXGA[=================================      ] 85% Unzipping... android-11/framework.[=======================================] 100% Unzipping... android-11/framework
+
++ avdmanager create avd -n test30 -k 'system-images;android-30;google_apis;x86_64' -d pixel_2 --force
+Loading local repository...                                                     [=========                              ] 25% Loading local repository...       [=========                              ] 25% Fetch remote repository...        [=======================================] 100% Fetch remote repository...       
+Auto-selecting single ABI x86_64
++ ls -la /home/runner/.android/avd
+ls: cannot access '/home/runner/.android/avd': No such file or directory
++ true
++ timeout 300 adb wait-for-device
++ /usr/local/lib/android/sdk/emulator/emulator -avd test30 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -partition-size 6144 -no-metrics
+* daemon not running; starting now at tcp:5037
+* daemon started successfully
++ echo 'adb wait-for-device timed out'
+adb wait-for-device timed out
+++ seq 1 120
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 5s'
+boot_completed is '' after 5s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 10s'
+boot_completed is '' after 10s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 15s'
+boot_completed is '' after 15s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 20s'
+boot_completed is '' after 20s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 25s'
+boot_completed is '' after 25s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 30s'
+boot_completed is '' after 30s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 35s'
+boot_completed is '' after 35s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 40s'
+boot_completed is '' after 40s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 45s'
+boot_completed is '' after 45s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 50s'
+boot_completed is '' after 50s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 55s'
+boot_completed is '' after 55s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 60s'
+boot_completed is '' after 60s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 65s'
+boot_completed is '' after 65s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 70s'
+boot_completed is '' after 70s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 75s'
+boot_completed is '' after 75s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 80s'
+boot_completed is '' after 80s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 85s'
+boot_completed is '' after 85s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 90s'
+boot_completed is '' after 90s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 95s'
+boot_completed is '' after 95s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 100s'
+boot_completed is '' after 100s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 105s'
+boot_completed is '' after 105s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 110s'
+boot_completed is '' after 110s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 115s'
+boot_completed is '' after 115s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 120s'
+boot_completed is '' after 120s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 125s'
+boot_completed is '' after 125s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 130s'
+boot_completed is '' after 130s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 135s'
+boot_completed is '' after 135s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 140s'
+boot_completed is '' after 140s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 145s'
+boot_completed is '' after 145s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 150s'
+boot_completed is '' after 150s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 155s'
+boot_completed is '' after 155s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 160s'
+boot_completed is '' after 160s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 165s'
+boot_completed is '' after 165s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 170s'
+boot_completed is '' after 170s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 175s'
+boot_completed is '' after 175s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 180s'
+boot_completed is '' after 180s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 185s'
+boot_completed is '' after 185s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 190s'
+boot_completed is '' after 190s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 195s'
+boot_completed is '' after 195s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 200s'
+boot_completed is '' after 200s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 205s'
+boot_completed is '' after 205s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 210s'
+boot_completed is '' after 210s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 215s'
+boot_completed is '' after 215s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 220s'
+boot_completed is '' after 220s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 225s'
+boot_completed is '' after 225s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 230s'
+boot_completed is '' after 230s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 235s'
+boot_completed is '' after 235s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 240s'
+boot_completed is '' after 240s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 245s'
+boot_completed is '' after 245s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 250s'
+boot_completed is '' after 250s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 255s'
+boot_completed is '' after 255s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 260s'
+boot_completed is '' after 260s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 265s'
+boot_completed is '' after 265s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 270s'
+boot_completed is '' after 270s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 275s'
+boot_completed is '' after 275s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 280s'
+boot_completed is '' after 280s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 285s'
+boot_completed is '' after 285s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 290s'
+boot_completed is '' after 290s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 295s'
+boot_completed is '' after 295s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 300s'
+boot_completed is '' after 300s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 305s'
+boot_completed is '' after 305s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 310s'
+boot_completed is '' after 310s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 315s'
+boot_completed is '' after 315s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 320s'
+boot_completed is '' after 320s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 325s'
+boot_completed is '' after 325s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 330s'
+boot_completed is '' after 330s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 335s'
+boot_completed is '' after 335s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 340s'
+boot_completed is '' after 340s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 345s'
+boot_completed is '' after 345s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 350s'
+boot_completed is '' after 350s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 355s'
+boot_completed is '' after 355s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 360s'
+boot_completed is '' after 360s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 365s'
+boot_completed is '' after 365s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 370s'
+boot_completed is '' after 370s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 375s'
+boot_completed is '' after 375s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 380s'
+boot_completed is '' after 380s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 385s'
+boot_completed is '' after 385s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 390s'
+boot_completed is '' after 390s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 395s'
+boot_completed is '' after 395s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 400s'
+boot_completed is '' after 400s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 405s'
+boot_completed is '' after 405s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 410s'
+boot_completed is '' after 410s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 415s'
+boot_completed is '' after 415s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 420s'
+boot_completed is '' after 420s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 425s'
+boot_completed is '' after 425s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 430s'
+boot_completed is '' after 430s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 435s'
+boot_completed is '' after 435s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 440s'
+boot_completed is '' after 440s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 445s'
+boot_completed is '' after 445s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 450s'
+boot_completed is '' after 450s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 455s'
+boot_completed is '' after 455s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 460s'
+boot_completed is '' after 460s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 465s'
+boot_completed is '' after 465s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 470s'
+boot_completed is '' after 470s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 475s'
+boot_completed is '' after 475s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 480s'
+boot_completed is '' after 480s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 485s'
+boot_completed is '' after 485s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 490s'
+boot_completed is '' after 490s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 495s'
+boot_completed is '' after 495s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 500s'
+boot_completed is '' after 500s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 505s'
+boot_completed is '' after 505s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 510s'
+boot_completed is '' after 510s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 515s'
+boot_completed is '' after 515s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 520s'
+boot_completed is '' after 520s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 525s'
+boot_completed is '' after 525s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 530s'
+boot_completed is '' after 530s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 535s'
+boot_completed is '' after 535s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 540s'
+boot_completed is '' after 540s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 545s'
+boot_completed is '' after 545s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 550s'
+boot_completed is '' after 550s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 555s'
+boot_completed is '' after 555s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 560s'
+boot_completed is '' after 560s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 565s'
+boot_completed is '' after 565s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 570s'
+boot_completed is '' after 570s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 575s'
+boot_completed is '' after 575s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 580s'
+boot_completed is '' after 580s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 585s'
+boot_completed is '' after 585s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 590s'
+boot_completed is '' after 590s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 595s'
+boot_completed is '' after 595s
++ '[' '' = 1 ']'
++ sleep 5
++ for i in $(seq 1 120)
+++ adb shell getprop sys.boot_completed
+++ tr -d '\r'
++ state=
++ echo 'boot_completed is '\'''\'' after 600s'
+boot_completed is '' after 600s
++ '[' '' = 1 ']'
++ sleep 5
+++ adb shell getprop ro.build.version.release
+adb: no devices/emulators found
+++ adb shell getprop ro.build.version.sdk
+adb: no devices/emulators found
++ echo 'Android:  (API )'
+Android:  (API )
+++ adb shell getprop ro.product.cpu.abi
+adb: no devices/emulators found
++ echo 'ABI: '
+ABI: 
++ adb shell df -h /data
+adb: no devices/emulators found
++ true
++ ls -l /home/runner/work/PockoBots/PockoBots/android/app/build/outputs/apk/release/app-release.apk
+-rw-r--r-- 1 runner runner 296155620 Dec 23 04:28 /home/runner/work/PockoBots/PockoBots/android/app/build/outputs/apk/release/app-release.apk
++ adb install -r -t /home/runner/work/PockoBots/PockoBots/android/app/build/outputs/apk/release/app-release.apk
+adb: no devices/emulators found
++ status=1
++ echo 'adb install exit code: 1'
+adb install exit code: 1
++ adb shell pm path dev.pocket.agent
+adb: no devices/emulators found
++ echo 'package dev.pocket.agent is NOT installed'
+package dev.pocket.agent is NOT installed
++ adb shell dumpsys package dev.pocket.agent
++ grep -E 'versionCode|primaryCpuAbi|codePath'
+adb: no devices/emulators found
++ true
++ adb shell am start -W -n dev.pocket.agent/.BotsActivity
+adb: no devices/emulators found
++ true
++ sleep 10
++ adb shell pidof dev.pocket.agent
+adb: no devices/emulators found
++ echo 'the app process is not running'
+the app process is not running
++ adb logcat -d
++ grep -iE 'INSTALL_|PackageManager|AndroidRuntime'
++ tail -30
+- waiting for device -
