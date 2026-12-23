@@ -1,7 +1,8 @@
 import type {Effort} from "./storage.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID, randomBytes, timingSafeEqual, createHash } from "node:crypto";
-import { mkdir, writeFile, rm, readFile, chmod } from "node:fs/promises";
+import { mkdir, writeFile, rm, readFile, chmod, access } from "node:fs/promises";
+import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import type { Express } from "express";
@@ -78,10 +79,50 @@ export function signedInFromOutput(text:string):boolean|null{
  return null;
 }
 
-/** The Gemini CLI's stored API key: the environment first, then its own `.env` file. */
+/**
+ * The directories a vendor CLI may keep its account in.
+ *
+ * The backend and the sign-in terminal can be started with different HOME values, and the phone
+ * runtime keeps its own home under /root or /home. An account saved in any of them is the owner's
+ * account, so every plausible home is looked in instead of only the one this process was given.
+ */
+function homeDirs(): string[] {
+  const dirs: string[] = [];
+  const add = (value?: string) => {
+    const clean = (value ?? "").trim();
+    if (clean && !dirs.includes(clean)) dirs.push(clean);
+  };
+  add(process.env.GEMINI_CLI_HOME);
+  add(process.env.HOME);
+  add(homedir());
+  add("/root");
+  try {
+    for (const name of readdirSync("/home")) add(join("/home", name));
+  } catch {}
+  return dirs;
+}
+
+/** The places a Gemini CLI account can be saved in. */
+function geminiConfigDirs(): string[] {
+  const dirs: string[] = [];
+  const add = (value: string) => {
+    if (value && !dirs.includes(value)) dirs.push(value);
+  };
+  for (const home of homeDirs()) {
+    add(join(home, ".gemini"));
+    add(join(home, ".config", "gemini"));
+  }
+  const xdg = (process.env.XDG_CONFIG_HOME ?? "").trim();
+  if (xdg) add(join(xdg, "gemini"));
+  return dirs;
+}
+
+/** The Gemini CLI's stored API key: the environment first, then the key files its homes hold. */
 export async function geminiApiKey():Promise<string>{
  const fromEnv=process.env.GEMINI_API_KEY?.trim();if(fromEnv)return fromEnv;
- try{const body=await readFile(join(homedir(),".gemini",".env"),"utf8");const match=/^\s*GEMINI_API_KEY\s*=\s*["']?([^"'\s]+)["']?\s*$/m.exec(body);if(match?.[1])return match[1];}catch{}
+ for(const dir of geminiConfigDirs()){
+  try{const body=await readFile(join(dir,".env"),"utf8");const match=/^\s*GEMINI_API_KEY\s*=\s*["']?([^"'\s]+)["']?\s*$/m.exec(body);if(match?.[1])return match[1];}catch{}
+ }
  return "";
 }
 
@@ -96,9 +137,26 @@ export function geminiModelArgs(model?:string):string[]{
  return !model||model==="default"?[]:["--model",model];
 }
 
-/** Where the OpenCode CLI keeps the accounts it was given. */
-function openCodeAccountsPath():string{
- return join(process.env.XDG_DATA_HOME||join(homedir(),".local/share"),"opencode","auth.json");
+/**
+ * Where the OpenCode CLI keeps the accounts it was given.
+ *
+ * The documented path is `$XDG_DATA_HOME/opencode/auth.json`, and a runtime that was started
+ * without XDG_DATA_HOME keeps it under `~/.local/share`. Every plausible home is listed, and the
+ * first file that exists is the one that is read.
+ */
+function openCodeAccountsPaths():string[]{
+ const paths:string[]=[];
+ const add=(value:string)=>{if(value&&!paths.includes(value))paths.push(value);};
+ const xdg=(process.env.XDG_DATA_HOME??"").trim();
+ if(xdg)add(join(xdg,"opencode","auth.json"));
+ for(const home of homeDirs()){add(join(home,".local","share","opencode","auth.json"));add(join(home,".config","opencode","auth.json"));}
+ return paths;
+}
+
+/** The first OpenCode account file that exists, if any. */
+async function openCodeAccountsFile():Promise<string|null>{
+ for(const path of openCodeAccountsPaths()){try{await access(path);return path;}catch{}}
+ return null;
 }
 
 /**
@@ -114,7 +172,8 @@ export function looksLikeOpenRouterKey(key:string):boolean{
 /** The OpenRouter key OpenCode holds: the environment first, then its own account file. */
 export async function openRouterKey():Promise<string>{
  const fromEnv=process.env.OPENROUTER_API_KEY?.trim();if(fromEnv)return fromEnv;
- try{const accounts=JSON.parse(await readFile(openCodeAccountsPath(),"utf8"));const key=accounts?.openrouter?.key;return typeof key==="string"?key.trim():"";}catch{}
+ const path=await openCodeAccountsFile();if(!path)return "";
+ try{const accounts=JSON.parse(await readFile(path,"utf8"));const key=accounts?.openrouter?.key;return typeof key==="string"?key.trim():"";}catch{}
  return "";
 }
 
@@ -127,7 +186,7 @@ export async function openRouterKey():Promise<string>{
 export async function saveOpenRouterKey(key:string):Promise<void>{
  const clean=(key||"").trim();
  if(!looksLikeOpenRouterKey(clean))throw Error("That is not an OpenRouter key. Copy the key that starts with sk-or-v1- from openrouter.ai/settings/keys and paste it again.");
- const path=openCodeAccountsPath();await mkdir(dirname(path),{recursive:true,mode:0o700});
+ const path=(await openCodeAccountsFile())??openCodeAccountsPaths()[0]!;await mkdir(dirname(path),{recursive:true,mode:0o700});
  let accounts:Record<string,any>={};
  try{const body=JSON.parse(await readFile(path,"utf8"));if(body&&typeof body==="object"&&!Array.isArray(body))accounts=body;}catch{}
  accounts.openrouter={...(accounts.openrouter??{}),type:"api",key:clean};
@@ -151,12 +210,15 @@ export function openCodeSignedIn(accounts:any):boolean{
  *
  * The CLI accepts two ways in. A Google sign-in leaves a refresh token in `oauth_creds.json`; an
  * API key is chosen in `settings.json` and stored in the environment or the CLI's `.env`. Both are
- * a working account, so both are read.
+ * a working account, so both are read, in every home the CLI may have used.
  */
 export async function geminiAuthenticated(key?:string):Promise<boolean>{
- try{const credentials=JSON.parse(await readFile(join(homedir(),".gemini","oauth_creds.json"),"utf8"));if(credentials?.refresh_token)return true;}catch{}
- let selected="";
- try{const settings=JSON.parse(await readFile(join(homedir(),".gemini","settings.json"),"utf8"));selected=String(settings?.selectedAuthType??settings?.security?.auth?.selectedType??"");}catch{}
+ let oauth=false,selected="";
+ for(const dir of geminiConfigDirs()){
+  if(!oauth)try{const credentials=JSON.parse(await readFile(join(dir,"oauth_creds.json"),"utf8"));if(credentials?.refresh_token)oauth=true;}catch{}
+  if(!selected)try{const settings=JSON.parse(await readFile(join(dir,"settings.json"),"utf8"));selected=String(settings?.selectedAuthType??settings?.security?.auth?.selectedType??"");}catch{}
+ }
+ if(oauth)return true;
  const stored=key?.trim()||await geminiApiKey();
  if(stored&&(!selected||/api[-_]?key/i.test(selected)))return true;
  return false;
@@ -257,17 +319,28 @@ export class SubscriptionProviders {
   * Only the vendor's own words about a missing account count as signed out.
   */
  private async authFor(p:ProviderEntry):Promise<boolean|null>{
-  if(p.id==="gemini")return geminiAuthenticated();
+  if(p.id==="gemini"){
+   if(await geminiAuthenticated())return true;
+   // A stored account is not the only way in: a CLI that lists its models has a working account,
+   // whatever home it stored the sign-in in.
+   const listing=await probe(p.command,["--list-models"],20000);
+   if(listing.code===0&&/^\S+/m.test(listing.text)&&!/not (?:signed|logged)/i.test(listing.text))return true;
+   return false;
+  }
   // OpenCode and Gemini keep their account in a file, so that file is the whole answer. Starting
   // their CLI would only add a wait, and a free OpenCode install has no file and is signed out.
-  if(p.id==="opencode"){try{return openCodeSignedIn(JSON.parse(await readFile(openCodeAccountsPath(),"utf8")));}catch{return false;}}
-  const authArgs=p.id==="codex"?["login","status"]:p.id==="claude"?["auth","status"]:["login","status"];
-  // A vendor CLI can hang on a phone. A short limit keeps one provider from holding the list.
-  const answer=await probe(p.command,authArgs,8000);
-  if(answer.code===0)return true;
-  const stated=signedInFromOutput(answer.text);
-  // No answer, a timeout, or text that says nothing: unknown, not signed out.
-  return stated;
+  if(p.id==="opencode"){const path=await openCodeAccountsFile();if(!path)return false;try{return openCodeSignedIn(JSON.parse(await readFile(path,"utf8")));}catch{return false;}}
+  // A vendor's status command has more than one spelling across releases. The first spelling that
+  // says something about an account is the answer; silence is still unknown, not signed out.
+  const spellings=p.id==="codex"?[["login","status"]]:p.id==="claude"?[["auth","status"]]:[["login","status"],["status"]];
+  for(const authArgs of spellings){
+   // A vendor CLI can hang on a phone. A short limit keeps one provider from holding the list.
+   const answer=await probe(p.command,authArgs,8000);
+   if(answer.code===0)return true;
+   const stated=signedInFromOutput(answer.text);
+   if(stated!==null)return stated;
+  }
+  return null;
  }
  /** Whether each CLI is installed, found without starting any of them. */
  private async quickStatus():Promise<any[]>{

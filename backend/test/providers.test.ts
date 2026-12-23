@@ -214,6 +214,68 @@ test("an OpenRouter account in the OpenCode file counts as a signed-in account",
  assert.equal(openCodeSignedIn(null),false);
 });
 
+test("a Gemini account saved under another home is still found",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-gemini-home-"));const empty=join(dir,"empty"),other=join(dir,"other");
+ await mkdir(empty,{recursive:true});await mkdir(join(other,".gemini"),{recursive:true});
+ const before={HOME:process.env.HOME,GEMINI_HOME:process.env.GEMINI_CLI_HOME,KEY:process.env.GEMINI_API_KEY};
+ process.env.HOME=empty;process.env.GEMINI_CLI_HOME=other;delete process.env.GEMINI_API_KEY;
+ try{
+  assert.equal(await geminiAuthenticated(),false);
+  // The terminal that signed in had another home than the backend has now.
+  await writeFile(join(other,".gemini","oauth_creds.json"),JSON.stringify({refresh_token:"token"}));
+  assert.equal(await geminiAuthenticated(),true);
+  // An API key stored there counts as well.
+  await writeFile(join(other,".gemini",".env"),"GEMINI_API_KEY=other-home-key\n");
+  assert.equal(await geminiApiKey(),"other-home-key");
+ }finally{
+  if(before.HOME===undefined)delete process.env.HOME;else process.env.HOME=before.HOME;
+  if(before.GEMINI_HOME===undefined)delete process.env.GEMINI_CLI_HOME;else process.env.GEMINI_CLI_HOME=before.GEMINI_HOME;
+  if(before.KEY===undefined)delete process.env.GEMINI_API_KEY;else process.env.GEMINI_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test("an OpenCode account file is found under the CLI's documented home",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-opencode-home-"));const home=join(dir,"home");
+ await mkdir(join(home,".local","share","opencode"),{recursive:true});
+ const before={HOME:process.env.HOME,XDG:process.env.XDG_DATA_HOME,KEY:process.env.OPENROUTER_API_KEY};
+ process.env.HOME=home;delete process.env.XDG_DATA_HOME;delete process.env.OPENROUTER_API_KEY;
+ try{
+  await writeFile(join(home,".local","share","opencode","auth.json"),JSON.stringify({openrouter:{type:"api",key:"sk-or-v1-homelook"}}));
+  assert.equal(await openRouterKey(),"sk-or-v1-homelook");
+ }finally{
+  if(before.HOME===undefined)delete process.env.HOME;else process.env.HOME=before.HOME;
+  if(before.XDG===undefined)delete process.env.XDG_DATA_HOME;else process.env.XDG_DATA_HOME=before.XDG;
+  if(before.KEY===undefined)delete process.env.OPENROUTER_API_KEY;else process.env.OPENROUTER_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test("Refresh reads a provider's account again, so a CLI sign-in shows as signed in",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-refresh-"));const home=join(dir,"home"),bin=join(dir,"bin");
+ await mkdir(home,{recursive:true});await mkdir(bin,{recursive:true});
+ // A Gemini CLI that answers nothing: the files are the only account it has.
+ await writeFile(join(bin,"gemini"),"#!/bin/sh\nexit 1\n");await chmod(join(bin,"gemini"),0o755);
+ const before={PATH:process.env.PATH,HOME:process.env.HOME,GEMINI_HOME:process.env.GEMINI_CLI_HOME,KEY:process.env.GEMINI_API_KEY};
+ process.env.PATH=bin+":"+before.PATH;process.env.HOME=home;delete process.env.GEMINI_CLI_HOME;delete process.env.GEMINI_API_KEY;
+ try{
+  const providers=new SubscriptionProviders();
+  const waitFor=async(want:boolean)=>{const deadline=Date.now()+8000;let row:any=null;
+   while(Date.now()<deadline){const rows=await providers.status(true);row=rows.find(r=>r.id==="gemini");if(row?.signInKnown&&row.authenticated===want)return row;await new Promise(r=>setTimeout(r,100));}
+   return row;};
+  assert.equal((await waitFor(false))?.authenticated,false);
+  await mkdir(join(home,".gemini"),{recursive:true});
+  await writeFile(join(home,".gemini","oauth_creds.json"),JSON.stringify({refresh_token:"token"}));
+  // The same refresh the screen's button asks for.
+  assert.equal((await waitFor(true))?.authenticated,true);
+ }finally{
+  process.env.PATH=before.PATH;if(before.HOME===undefined)delete process.env.HOME;else process.env.HOME=before.HOME;
+  if(before.GEMINI_HOME===undefined)delete process.env.GEMINI_CLI_HOME;else process.env.GEMINI_CLI_HOME=before.GEMINI_HOME;
+  if(before.KEY===undefined)delete process.env.GEMINI_API_KEY;else process.env.GEMINI_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
 test("a Gemini API key counts as a signed-in account, like an OAuth token does",async()=>{
  const home=await mkdtemp(join(tmpdir(),"pocko-gemini-"));const before=process.env.HOME;const beforeKey=process.env.GEMINI_API_KEY;
  process.env.HOME=home;delete process.env.GEMINI_API_KEY;
