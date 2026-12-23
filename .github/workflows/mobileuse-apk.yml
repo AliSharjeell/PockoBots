@@ -178,8 +178,8 @@ jobs:
           ls -l /dev/kvm || echo "there is no /dev/kvm"
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager --install 'platforms;android-30' 'system-images;android-30;google_apis;x86_64' 'emulator'
-          echo no | avdmanager create avd -n test30 -k 'system-images;android-30;google_apis;x86_64' -d pixel_2 --force
-          printf 'disk.dataPartition.size=6G\nhw.ramSize=2048\n' >> "$HOME/.android/avd/test30.avd/config.ini"
+          avdmanager create avd -n test30 -k 'system-images;android-30;google_apis;x86_64' -d pixel_2 --force < /dev/null
+          ls -la "$HOME/.android/avd" || true
           "$ANDROID_HOME/emulator/emulator" -avd test30 -no-window -no-audio -no-boot-anim \
             -gpu swiftshader_indirect -no-snapshot -partition-size 6144 -no-metrics \
             > "$GITHUB_WORKSPACE/emulator.log" 2>&1 &
@@ -187,15 +187,14 @@ jobs:
           for i in $(seq 1 120); do
             state=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
             echo "boot_completed is '$state' after $((i * 5))s"
-            [ "$state" = "1" ] && break
+            if [ "$state" = "1" ]; then break; fi
             sleep 5
           done
           echo "Android: $(adb shell getprop ro.build.version.release) (API $(adb shell getprop ro.build.version.sdk))"
           echo "ABI: $(adb shell getprop ro.product.cpu.abi)"
-          adb shell df -h /data
+          adb shell df -h /data || true
           ls -l "$apk"
-          adb install -r -t "$apk"
-          status=$?
+          if adb install -r -t "$apk"; then status=0; else status=$?; fi
           echo "adb install exit code: $status"
           adb shell pm path dev.pocket.agent || echo "package dev.pocket.agent is NOT installed"
           adb shell dumpsys package dev.pocket.agent | grep -E 'versionCode|primaryCpuAbi|codePath' || true
