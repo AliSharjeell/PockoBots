@@ -167,44 +167,49 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Start the install result file
-        run: echo "install test starting" > install-result.txt
-      - name: Install the APK with adb on Android 11
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 30
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          emulator-boot-timeout: 900
-          # The APK carries a 260 MB runtime, so give /data room for the copy.
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -partition-size 6144
-          script: |
-            out="$GITHUB_WORKSPACE/install-result.txt"
-            apk="$GITHUB_WORKSPACE/android/app/build/outputs/apk/release/app-release.apk"
-            {
-              echo "pwd: $(pwd)"
-              echo "Android: $(adb shell getprop ro.build.version.release) (API $(adb shell getprop ro.build.version.sdk))"
-              echo "ABI: $(adb shell getprop ro.product.cpu.abi)"
-              adb shell df -h /data
-              ls -l "$apk"
-            } >> "$out" 2>&1
-            adb install -r -t "$apk" >> "$out" 2>&1
-            status=$?
-            {
-              echo "adb install exit code: $status"
-              adb shell pm path dev.pocket.agent || echo "package dev.pocket.agent is NOT installed"
-              adb shell dumpsys package dev.pocket.agent | grep -E "versionCode|primaryCpuAbi|codePath" || true
-              adb shell am start -W -n dev.pocket.agent/.BotsActivity || true
-              sleep 10
-              adb shell pidof dev.pocket.agent || echo "the app process is not running"
-              adb logcat -d | grep -iE "INSTALL_|PackageManager|AndroidRuntime" | tail -30 || true
-            } >> "$out" 2>&1
-            cat "$out"
-            exit $status
+      - name: Boot Android 11 and install the APK
+        # Every line goes into install-result.txt, which the next steps publish,
+        # so the adb result and the emulator log are readable without a token.
+        run: |
+          out="$GITHUB_WORKSPACE/install-result.txt"
+          apk="$GITHUB_WORKSPACE/android/app/build/outputs/apk/release/app-release.apk"
+          exec >>"$out" 2>&1
+          set -x
+          ls -l /dev/kvm || echo "there is no /dev/kvm"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager --install 'platforms;android-30' 'system-images;android-30;google_apis;x86_64' 'emulator'
+          echo no | avdmanager create avd -n test30 -k 'system-images;android-30;google_apis;x86_64' -d pixel_2 --force
+          printf 'disk.dataPartition.size=6G\nhw.ramSize=2048\n' >> "$HOME/.android/avd/test30.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -avd test30 -no-window -no-audio -no-boot-anim \
+            -gpu swiftshader_indirect -no-snapshot -partition-size 6144 -no-metrics \
+            > "$GITHUB_WORKSPACE/emulator.log" 2>&1 &
+          timeout 300 adb wait-for-device || echo "adb wait-for-device timed out"
+          for i in $(seq 1 120); do
+            state=$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')
+            echo "boot_completed is '$state' after $((i * 5))s"
+            [ "$state" = "1" ] && break
+            sleep 5
+          done
+          echo "Android: $(adb shell getprop ro.build.version.release) (API $(adb shell getprop ro.build.version.sdk))"
+          echo "ABI: $(adb shell getprop ro.product.cpu.abi)"
+          adb shell df -h /data
+          ls -l "$apk"
+          adb install -r -t "$apk"
+          status=$?
+          echo "adb install exit code: $status"
+          adb shell pm path dev.pocket.agent || echo "package dev.pocket.agent is NOT installed"
+          adb shell dumpsys package dev.pocket.agent | grep -E 'versionCode|primaryCpuAbi|codePath' || true
+          adb shell am start -W -n dev.pocket.agent/.BotsActivity || true
+          sleep 10
+          adb shell pidof dev.pocket.agent || echo "the app process is not running"
+          adb logcat -d | grep -iE 'INSTALL_|PackageManager|AndroidRuntime' | tail -30 || true
+          adb emu kill || true
+          exit $status
       - name: Note that the emulator step failed
         if: failure()
-        run: echo "the emulator step failed before or during adb install" >> install-result.txt
+        run: |
+          tail -40 emulator.log >> install-result.txt || true
+          echo "the emulator step failed before or during adb install" >> install-result.txt
       - name: Keep the install result
         if: always()
         uses: actions/upload-artifact@v4
