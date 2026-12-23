@@ -25,6 +25,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     /** Files picked for the next message, before it is sent. */
     private final ArrayList<PendingAttachment> pendingAttachments=new ArrayList<>();
     private LinearLayout attachmentStrip;private androidx.activity.result.ActivityResultLauncher<String[]> filePicker;
+    private androidx.activity.result.ActivityResultLauncher<Intent> assistantRole;
     /** The provider and model lists of the chat menu, kept so a tap on them shows something at once. */
     private JSONArray providerList;private JSONObject modelCatalogue;private String modelCatalogueProvider="";
     interface Result {void done(Object value)throws Exception;}
@@ -99,9 +100,14 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     @Override public void onCreate(Bundle saved){
         // The owner picks any file: an image, a video, a recording, a PDF, a document, or a text file.
         filePicker=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),this::addAttachments);
-        super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}showLoadingScreen("Starting your local bots...");}
+        assistantRole=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{});
+        super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}
+        // The assistant button opens the floating bot and not this screen, which is the last resort.
+        if(saved==null&&Intent.ACTION_ASSIST.equals(getIntent().getAction())&&assistantOverlay()){finish();return;}
+        askForAssistantRole();
+        showLoadingScreen("Starting your local bots...");}
     @Override protected void onSaveInstanceState(Bundle out){out.putString("bot",selected);out.putString("screen",screen);out.putString("homeSearch",homeSearchQuery);super.onSaveInstanceState(out);}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(oauthReturn(intent)){selected="";screen="Marketplace";if(api!=null)showScreen("Marketplace");return;}String id=intent.getStringExtra("botId");if(id!=null&&id.matches("[0-9a-f-]{36}")){if(api==null)selected=id;else open(id);}}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(Intent.ACTION_ASSIST.equals(intent.getAction())&&assistantOverlay()){finish();return;}if(oauthReturn(intent)){selected="";screen="Marketplace";if(api!=null)showScreen("Marketplace");return;}String id=intent.getStringExtra("botId");if(id!=null&&id.matches("[0-9a-f-]{36}")){if(api==null)selected=id;else open(id);}}
     @Override protected void onResume(){super.onResume();visible=true;foreground=true;if(BotLocationService.enabled(this)){if(BotLocationService.permitted(this))try{BotLocationService.enable(this);}catch(RuntimeException ignored){}else BotLocationService.disable(this);}getSharedPreferences("bot-runtime",0).edit().putBoolean("enabled",true).apply();startForegroundService(new Intent(this,RuntimeService.class).putExtra("botsEnabled",true));connect();}
     private void connect(){if(!visible)return;if(!RuntimeService.ready){showLoadingScreen(RuntimeService.status);main.postDelayed(this::connect,1000);return;}try{api=new AgentApi((String)new JSONTokener(Io.text(new File(getFilesDir(),"state/token.json"))).nextValue());refresh(true);
         // The subscriptions screen asks for the providers of every vendor, which takes a moment.
@@ -113,9 +119,63 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private void saveDraft(){if(composer!=null)getSharedPreferences("bot-chats",0).edit().putString("draft-"+selected,composer.getText().toString()).apply();}
     private void refresh(boolean rebuild){if(!visible||api==null)return;if(polling){main.postDelayed(()->refresh(rebuild),100);return;}polling=true;String id=selected;io.execute(()->{try{JSONObject next=api.get("/state"),nextDetail=id.isEmpty()?null:api.get("/bots/"+id);main.post(()->{polling=false;if(!visible||!id.equals(selected))return;state=next;detail=nextDetail;if(!next.optBoolean("botEngineEnabled"))request("PUT","/bots/engine",json("enabled",true),v->{});String changed=(id.isEmpty()?next.optJSONArray("bots"):nextDetail).toString()+next.optJSONArray("groups");if(rebuild||body==null){shell();signature="";}if(!signature.equals(changed)){signature=changed;if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}main.postDelayed(poll,1000);});}catch(Exception e){main.post(()->{polling=false;if(visible){main.postDelayed(poll,2000);if(rebuild)error(e);}});}});}
     private void toggleFloatingBot(){
+        // The toggle sits in the bot list too, where no chat is open. The bot the owner used last is
+        // the one the pill shows, so the toggle works from the list and from a chat.
+        String target=selected.isEmpty()?MobileOverlayService.preferredBot(this):selected;
         if(!Settings.canDrawOverlays(this)){Toast.makeText(this,"Allow display over other apps, then choose Floating bot again.",Toast.LENGTH_LONG).show();startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;}
-        boolean pinned=MobileOverlayService.pinnedFor(selected);startForegroundService(pinned?new Intent(this,MobileOverlayService.class).setAction("close"):new Intent(this,MobileOverlayService.class).putExtra("botId",selected).putExtra("expand",true));
+        if(target==null||!target.matches("[0-9a-f-]{36}")){Toast.makeText(this,"Open a bot once, then Floating bot shows it over other apps.",Toast.LENGTH_LONG).show();return;}
+        boolean pinned=MobileOverlayService.pinnedFor(target);startForegroundService(pinned?new Intent(this,MobileOverlayService.class).setAction("close"):new Intent(this,MobileOverlayService.class).putExtra("botId",target).putExtra("expand",true));
         Toast.makeText(this,pinned?"Floating bot dismissed":"Your bot stays available over other apps",Toast.LENGTH_SHORT).show();
+    }
+    /**
+     * Opens the floating bot for the Android voice-assistant button.
+     *
+     * The floating bot is what an assistant ask should show, so it opens first. Without the overlay
+     * permission there is nowhere to show it: the permission is asked for and the app opens, which
+     * is the last resort.
+     */
+    private boolean assistantOverlay(){
+        if(!Settings.canDrawOverlays(this)){
+            Toast.makeText(this,"Allow display over other apps to use the floating assistant, then press the assistant button again.",Toast.LENGTH_LONG).show();
+            try{startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(ActivityNotFoundException ignored){}
+            return false;
+        }
+        String target=MobileOverlayService.preferredBot(this);
+        if(target==null||!target.matches("[0-9a-f-]{36}")){Toast.makeText(this,"Open a bot once, then the assistant button shows it over other apps.",Toast.LENGTH_LONG).show();return false;}
+        try{startForegroundService(new Intent(this,MobileOverlayService.class).putExtra("botId",target).putExtra("expand",true));}catch(RuntimeException error){return false;}
+        return true;
+    }
+    /**
+     * Asks once, after this update, whether PockoBots becomes the default voice assistant.
+     *
+     * Android shows the owner its own dialog, and the owner can dismiss it. The question is asked
+     * one time only, and Settings keeps the same choice for anyone who changes their mind.
+     */
+    private void askForAssistantRole(){
+        if(Build.VERSION.SDK_INT<29||assistantRole==null)return;
+        android.content.SharedPreferences setup=getSharedPreferences("bot-setup",0);
+        if(setup.getBoolean("asked-assistant",false))return;
+        try{
+            android.app.role.RoleManager roles=getSystemService(android.app.role.RoleManager.class);
+            if(roles==null||!roles.isRoleAvailable(android.app.role.RoleManager.ROLE_ASSISTANT)||roles.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)){setup.edit().putBoolean("asked-assistant",true).apply();return;}
+            // The flag is saved first, so a dismissed dialog is not asked again.
+            setup.edit().putBoolean("asked-assistant",true).apply();
+            assistantRole.launch(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT));
+        }catch(Exception error){setup.edit().putBoolean("asked-assistant",true).apply();}
+    }
+    /** The name every bot calls the owner: the respectful default, or the owner's own choice. */
+    void askOwnerName(){
+        JSONObject settings=state==null?null:state.optJSONObject("settings");
+        String current=settings==null?"":settings.optString("addressAs","");
+        LinearLayout form=column();form.setPadding(dp(16),dp(8),dp(16),0);
+        TextView who=text("he calls you: سيدي / sir",15);form.addView(who);
+        EditText input=field(form,"سيدي / sir",current,false);
+        TextView hint=muted("If you want him to call you by another name, write it here / إذا أردت أن يناديك باسم آخر اكتبه هنا",12);
+        hint.setPadding(dp(2),0,dp(2),dp(6));form.addView(hint);
+        new AlertDialog.Builder(this).setTitle("he calls you").setView(form).setPositiveButton("Save",(dialog,which)->{
+            String chosen=input.getText().toString().trim();
+            request("PUT","/settings",json("addressAs",chosen),saved->{state.put("settings",saved);refresh(false);Toast.makeText(this,chosen.isEmpty()?"He calls you سيدي / sir":"He calls you "+chosen,Toast.LENGTH_SHORT).show();});
+        }).setNegativeButton("Cancel",null).show();
     }
     private void chatOptions(View anchor){
         if(detail==null||detail.optJSONObject("bot")==null)return;JSONObject bot=detail.optJSONObject("bot");String botId=selected;
@@ -188,7 +248,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             LinearLayout.LayoutParams modelParams=new LinearLayout.LayoutParams(-1,-2);modelParams.setMargins(dp(4),dp(2),0,dp(2));choices.addView(modelItem,modelParams);modelItem.setOnClickListener(v->{popup.dismiss();requestQuiet("PUT","/settings",json("providerModel",modelId),saved->{state.put("settings",saved);refresh(false);Toast.makeText(this,"Model set to "+model.optString("name",modelId),Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't change the model",Toast.LENGTH_SHORT).show());});}
         title.setText(modelText+"  ⌄");choices.setPadding(dp(4),dp(2),0,dp(4));popup.update(dp(280),-2);
     }
-    private void open(String id){animatePage=false;int epoch=++navigationEpoch;main.postDelayed(()->{if(epoch==navigationEpoch&&detail==null&&!selected.isEmpty()&&root!=null){LoadingSkeleton placeholder=new LoadingSkeleton(this,"chat",6);placeholder.setBackgroundColor(AgentStyle.BACK);root.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));}},160);workspace.resetDirectory();saveDraft();follow=true;replyQuote="";selected=id;screen="Chat";draft=getSharedPreferences("bot-chats",0).getString("draft-"+id,"");detail=null;signature="";composer=null;workspace.stop();main.removeCallbacks(poll);refresh(true);}
+    private void open(String id){animatePage=false;int epoch=++navigationEpoch;main.postDelayed(()->{if(epoch==navigationEpoch&&detail==null&&!selected.isEmpty()&&root!=null){LoadingSkeleton placeholder=new LoadingSkeleton(this,"chat",6);placeholder.setBackgroundColor(AgentStyle.BACK);root.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));}},160);        workspace.resetDirectory();saveDraft();follow=true;replyQuote="";selected=id;if(!id.isEmpty())getSharedPreferences("bot-chats",0).edit().putString("last-bot",id).apply();screen="Chat";draft=getSharedPreferences("bot-chats",0).getString("draft-"+id,"");detail=null;signature="";composer=null;workspace.stop();main.removeCallbacks(poll);refresh(true);}
     void showSetup(){showScreen("Permissions");}
     void showSettingsPage(String name){showScreen(name);}
     void completeSetup(){getSharedPreferences("bot-setup",0).edit().putBoolean("seen-v2",true).apply();open("");}

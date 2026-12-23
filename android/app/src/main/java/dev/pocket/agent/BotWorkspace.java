@@ -113,6 +113,8 @@ final class BotWorkspace {
     }
     private void settingsHome(){
         LinearLayout content=scrolling();
+        // The owner is called sir in English and سيدي in Arabic, or by the name written here.
+        settingsRow(content,"he calls you: سيدي / sir","Set the name he uses for you",app::askOwnerName,R.drawable.lucide_volume_2);
         settingsRow(content,"Bring your own subscription","Install and sign in to a vendor CLI",()->app.showSettingsPage("Subscriptions"),R.drawable.lucide_store);
         settingsRow(content,"Bring your own key","Choose your model connection",()->app.showSettingsPage("BYOK"),R.drawable.lucide_key_round);
         settingsRow(content,"Connect a device","Pair a phone, a computer or a browser",()->app.showSettingsPage("Connect"),R.drawable.lucide_link);

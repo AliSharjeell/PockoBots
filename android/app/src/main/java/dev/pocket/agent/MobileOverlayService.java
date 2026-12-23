@@ -69,6 +69,19 @@ public class MobileOverlayService extends Service {
             PendingIntent.getService(this,action.equals("pause")?3:4,new Intent(this,MobileOverlayService.class).setAction(action),PendingIntent.FLAG_IMMUTABLE)).build());
         builder.addAction(new Notification.Action.Builder(null,"Dismiss",PendingIntent.getService(this,5,new Intent(this,MobileOverlayService.class).setAction("close"),PendingIntent.FLAG_IMMUTABLE)).build());return builder.build();
     }
+    /**
+     * The bot the floating pill shows when the caller did not name one.
+     *
+     * The pinned bot comes first, then the bot the owner opened last. Both are saved when they
+     * are chosen, so the pill also opens from the bot list and from the assistant button.
+     */
+    public static String preferredBot(Context context){
+        if(context==null)return "";
+        String pinned=context.getSharedPreferences("floating-bot",0).getString("botId","");
+        if(pinned!=null&&pinned.matches("[0-9a-f-]{36}"))return pinned;
+        String last=context.getSharedPreferences("bot-chats",0).getString("last-bot","");
+        return last!=null&&last.matches("[0-9a-f-]{36}")?last:"";
+    }
     public static boolean pinnedFor(String bot){MobileOverlayService service=instance;return service!=null&&service.pinned&&service.ownerId.equals(bot);}
     static boolean visibleFor(String bot){MobileOverlayService service=instance;return service!=null&&service.attached&&service.ownerId.equals(bot)&&service.surface.getAlpha()>0;}
     private void poll(){
