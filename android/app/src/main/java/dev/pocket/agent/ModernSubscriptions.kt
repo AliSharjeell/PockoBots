@@ -65,6 +65,8 @@ data class SubscriptionProviderData(
     val docs: String,
     val models: List<SubscriptionModelData>,
     val modelSource: String,
+    /** True when the OpenCode CLI holds an OpenRouter key, so its Auto models are offered. */
+    val openrouterConfigured: Boolean = false,
     val installing: Boolean = false,
     val installOutput: String = "",
     val installFailed: Boolean = false
@@ -330,6 +332,68 @@ private fun CustomModelField(
     }
 }
 
+/**
+ * An API key the owner pastes in.
+ *
+ * The key is handed to the vendor's CLI, which is where that CLI keeps its accounts, so it is not
+ * written down anywhere in the app and the field is emptied once it has been saved.
+ */
+@Composable
+private fun KeyField(
+    value: String,
+    placeholder: String,
+    action: String,
+    dark: Boolean,
+    onChange: (String) -> Unit,
+    onSave: () -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (dark) Color(0xFF1D2233) else Color(0xFFF1F5F9))
+                .border(1.dp, if (dark) Color(0xFF222738) else Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onChange,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = if (dark) PockoColors.TextPrimaryDark else PockoColors.TextPrimaryLight,
+                        fontSize = 14.sp
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Button(
+            onClick = onSave,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = PockoColors.PrimaryBlue.copy(alpha = 0.18f)),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.height(46.dp),
+            enabled = value.isNotBlank()
+        ) {
+            Text(text = action, color = PockoColors.PrimaryBlue, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
 /** A model in the list, with the tick that says it is the one in use. */
 @Composable
 private fun ModelRow(
@@ -566,11 +630,14 @@ fun ModernSubscriptionsContent(
     usage: ProviderUsageData?,
     usageLoading: Boolean,
     customModel: String,
+    openrouterKey: String,
     onSelectProvider: (String) -> Unit,
     onQuery: (String) -> Unit,
     onSelectModel: (String) -> Unit,
     onCustomModel: (String) -> Unit,
     onUseCustomModel: (String) -> Unit,
+    onOpenRouterKey: (String) -> Unit,
+    onSaveOpenRouterKey: () -> Unit,
     onInstall: (String) -> Unit,
     onSignIn: (String) -> Unit,
     onUse: (String, String) -> Unit,
@@ -816,6 +883,38 @@ fun ModernSubscriptionsContent(
                             .padding(vertical = 6.dp, horizontal = 4.dp)
                     )
                 }
+                // OpenRouter is an OpenCode provider, so its key is asked for here, where the
+                // OpenCode card is. The free models keep working without it.
+                if (selected.id == "opencode" && selected.installed) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "OPENROUTER",
+                        color = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.06).em,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    KeyField(
+                        value = openrouterKey,
+                        placeholder = "OpenRouter API key (sk-or-v1-…)",
+                        action = if (selected.openrouterConfigured) "Replace" else "Save",
+                        dark = dark,
+                        onChange = onOpenRouterKey,
+                        onSave = onSaveOpenRouterKey
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (selected.openrouterConfigured)
+                            "OpenRouter is connected. Its Auto and Auto Code models are in the list below."
+                        else
+                            "Paste your own key from openrouter.ai/settings/keys to add OpenRouter Auto and Auto Code. The key stays in the OpenCode account file on this phone.",
+                        color = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
             }
         }
 
@@ -900,6 +999,7 @@ object ModernSubscriptions {
                 val usage = controller.usage.value
                 val usageLoading = controller.usageLoading.value
                 val customModel = controller.customModel.value
+                val openrouterKey = controller.openrouterKey.value
                 ModernSubscriptionsContent(
                     providers = providers,
                     selectedId = selectedId,
@@ -912,11 +1012,14 @@ object ModernSubscriptions {
                     usage = usage,
                     usageLoading = usageLoading,
                     customModel = customModel,
+                    openrouterKey = openrouterKey,
                     onSelectProvider = { controller.select(it) },
                     onQuery = { controller.query.value = it },
                     onSelectModel = { controller.selectedModel.value = it },
                     onCustomModel = { controller.customModel.value = it },
                     onUseCustomModel = { controller.useCustom(it) },
+                    onOpenRouterKey = { controller.openrouterKey.value = it },
+                    onSaveOpenRouterKey = { controller.saveOpenRouterKey() },
                     onInstall = { controller.install(it) },
                     onSignIn = { controller.signIn(it) },
                     onUse = { id, model -> controller.use(id, model) },
@@ -949,6 +1052,8 @@ class SubscriptionsController(
     val usageLoading = mutableStateOf(false)
     /** A model name the owner wrote down, for a model the provider does not list. */
     val customModel = mutableStateOf("")
+    /** The OpenRouter key while the owner is typing it. It is saved by the OpenCode CLI, not here. */
+    val openrouterKey = mutableStateOf("")
 
     private var epoch = 0
     /** The install has a generation of its own, so a reload cannot stop its poll. */
@@ -1161,6 +1266,31 @@ class SubscriptionsController(
         })
     }
 
+    /**
+     * Gives the OpenCode CLI an OpenRouter key.
+     *
+     * OpenRouter is an OpenCode provider, so the key goes to the CLI that will use it. The screen
+     * reads the provider list again afterwards, which is what adds the OpenRouter Auto models.
+     */
+    fun saveOpenRouterKey() {
+        val key = openrouterKey.value.trim()
+        if (key.isEmpty()) return
+        app.marketplaceRequest("PUT", "/providers/opencode/openrouter", app.json("key", key), { value ->
+            openrouterKey.value = ""
+            val configured = (value as? JSONObject)?.optBoolean("configured", true) ?: true
+            update("opencode") {
+                it.copy(
+                    openrouterConfigured = configured,
+                    installFailed = false,
+                    installOutput = if (configured) "OpenRouter is connected. The OpenRouter Auto models are in the list." else "The key was not kept."
+                )
+            }
+            load()
+        }, { message ->
+            update("opencode") { it.copy(installFailed = true, installOutput = message ?: "OpenRouter key was not saved.") }
+        })
+    }
+
     /** Opens the vendor's own sign-in flow in a terminal the owner can read. */
     fun signIn(id: String) {
         app.marketplaceRequest("POST", "/providers/$id/login", app.json(), { value ->
@@ -1267,6 +1397,7 @@ class SubscriptionsController(
                 )
             }.filter { it.id.isNotEmpty() },
             modelSource = json.optString("modelSource"),
+            openrouterConfigured = json.optBoolean("openrouterConfigured"),
             installing = installation != null && installation.optString("status") == "running",
             installOutput = installation?.optString("output")?.takeLast(400) ?: ""
         )
@@ -1316,11 +1447,14 @@ private fun PreviewSubscriptionsDark() {
             ),
             usageLoading = false,
             customModel = "",
+            openrouterKey = "",
             onSelectProvider = {},
             onQuery = {},
             onSelectModel = {},
             onCustomModel = {},
             onUseCustomModel = {},
+            onOpenRouterKey = {},
+            onSaveOpenRouterKey = {},
             onInstall = {},
             onSignIn = {},
             onUse = { _, _ -> },
