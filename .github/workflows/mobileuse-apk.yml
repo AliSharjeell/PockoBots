@@ -222,3 +222,13 @@ jobs:
         run: |
           for i in $(seq 1 20); do gh release view mobileuse-fix >/dev/null 2>&1 && break; sleep 30; done
           gh release upload mobileuse-fix install-result.txt --clobber || true
+      - name: Commit the install result to the branch
+        if: always()
+        run: |
+          mkdir -p ci
+          cp install-result.txt ci/install-result.txt
+          git config user.name "PockoBots CI"
+          git config user.email "ci@users.noreply.github.com"
+          git add ci/install-result.txt
+          git commit -m "ci: record the emulator install result [skip ci]" || echo "nothing to commit"
+          git push origin "HEAD:${{ github.ref_name }}"
