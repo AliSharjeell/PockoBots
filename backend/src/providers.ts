@@ -197,9 +197,12 @@ export class SubscriptionProviders {
   */
  private async authFor(p:ProviderEntry):Promise<boolean|null>{
   if(p.id==="gemini")return geminiAuthenticated();
-  if(p.id==="opencode"){try{const path=join(process.env.XDG_DATA_HOME||join(homedir(),".local/share"),"opencode/auth.json");const credentials=JSON.parse(await readFile(path,"utf8"));return Object.values(credentials).some((value:any)=>value?.type==="oauth"&&(value?.refresh||value?.access));}catch{return null;}}
+  // OpenCode and Gemini keep their account in a file, so that file is the whole answer. Starting
+  // their CLI would only add a wait, and a free OpenCode install has no file and is signed out.
+  if(p.id==="opencode"){try{const path=join(process.env.XDG_DATA_HOME||join(homedir(),".local/share"),"opencode/auth.json");const credentials=JSON.parse(await readFile(path,"utf8"));return Object.values(credentials).some((value:any)=>value?.type==="oauth"&&(value?.refresh||value?.access));}catch{return false;}}
   const authArgs=p.id==="codex"?["login","status"]:p.id==="claude"?["auth","status"]:["login","status"];
-  const answer=await probe(p.command,authArgs,30000);
+  // A vendor CLI can hang on a phone. A short limit keeps one provider from holding the list.
+  const answer=await probe(p.command,authArgs,8000);
   if(answer.code===0)return true;
   const stated=signedInFromOutput(answer.text);
   // No answer, a timeout, or text that says nothing: unknown, not signed out.
@@ -223,10 +226,13 @@ export class SubscriptionProviders {
      let version=this.versionState.get(p.id)??"";
      if(installed){
       // The version and the sign-in are asked of at the same time, so a provider takes half as long.
-      const [v,auth]=await Promise.all([probe(p.command,["--version"]),this.authFor(p)]);
-      version=v.text.trim().slice(0,100);
-      authenticated=auth;
-      this.versionState.set(p.id,version);this.authState.set(p.id,authenticated);
+      // Each answer is kept the moment it arrives, so the next reading shows it even while a
+      // slower provider is still thinking.
+      const authReading=this.authFor(p).then(auth=>{if(auth!==null)this.authState.set(p.id,auth);});
+      const versionReading=probe(p.command,["--version"],8000).then(v=>{const text=v.text.trim().slice(0,100);if(text)this.versionState.set(p.id,text);});
+      await Promise.all([authReading,versionReading]);
+      authenticated=this.authState.get(p.id)??null;
+      version=this.versionState.get(p.id)??"";
       void this.refreshCatalog(p.id);
      }
      return this.row(p,installed,authenticated,version);
@@ -257,8 +263,10 @@ export class SubscriptionProviders {
     if(options.effort){
      const reported=this.versionState.get("opencode")||(await probe(p.command,["--version"],8000)).text.trim();
      const major=Number.parseInt(/(\d+)/.exec(reported)?.[1]??"",10);
-     if(major>=2&&model)chosen=model+"#"+options.effort;
-     else if(major===1)variantArgs=["--variant",options.effort];
+     // OpenCode 2 carries the effort in the model name; OpenCode 1 takes `--variant`.
+     // A CLI that has not said its version yet is treated as 1.x, where --variant is the flag.
+     if(major>=2){if(model)chosen=model+"#"+options.effort;}
+     else variantArgs=["--variant",options.effort];
     }
     args=["run","--format","json",...variantArgs,...(chosen?["--model",chosen]:[]),"--",options.prompt];}
    // Gemini is signed in by OAuth or by an API key. A key that the CLI stored is given to it here.

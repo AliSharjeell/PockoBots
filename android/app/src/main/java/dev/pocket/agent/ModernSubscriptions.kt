@@ -196,10 +196,11 @@ private fun statusLine(provider: SubscriptionProviderData): String = when {
     !provider.supported -> "Not available on this phone"
     provider.installing -> "Installing on this phone"
     !provider.installed -> "Not installed on this phone"
+    provider.authenticated -> if (provider.version.isEmpty()) "Signed in" else "Signed in · ${provider.version}"
+    // A provider whose free models need no account is never held on "checking".
+    !provider.signInRequired -> if (provider.version.isEmpty()) "Installed · free models" else "Installed ${provider.version} · free models"
     // The CLI has not answered yet, so nothing is claimed about its sign-in.
     !provider.signInKnown -> if (provider.version.isEmpty()) "Installed · checking" else "Installed ${provider.version} · checking"
-    provider.authenticated -> if (provider.version.isEmpty()) "Signed in" else "Signed in · ${provider.version}"
-    !provider.signInRequired -> if (provider.version.isEmpty()) "Installed · free models" else "Installed ${provider.version} · free models"
     else -> "Installed · sign-in needed"
 }
 
@@ -773,7 +774,7 @@ fun ModernSubscriptionsContent(
                         when {
                             selected.installing -> Unit
                             !selected.installed -> onInstall(selected.id)
-                            !selected.signInKnown -> Unit
+                            !selected.signInKnown && selected.signInRequired -> Unit
                             !selected.authenticated && selected.signInRequired -> onSignIn(selected.id)
                             else -> onUse(selected.id, selectedModel)
                         }
@@ -784,13 +785,13 @@ fun ModernSubscriptionsContent(
                     ),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier.height(42.dp),
-                    enabled = !selected.installing && selected.signInKnown
+                    enabled = !selected.installing && (selected.signInKnown || !selected.signInRequired)
                 ) {
                     Text(
                         text = when {
                             selected.installing -> "Installing…"
                             !selected.installed -> "Install CLI"
-                            !selected.signInKnown -> "Checking…"
+                            !selected.signInKnown && selected.signInRequired -> "Checking…"
                             !selected.authenticated && selected.signInRequired -> "Sign in"
                             else -> "Use this subscription"
                         },
@@ -954,6 +955,12 @@ class SubscriptionsController(
     private var installEpoch = 0
     /** How many times the list is read again while a sign-in state is still unknown. */
     private var signInReads = 0
+    /** The wait, and its limit, for a sign-in state that a CLI has not reported yet. */
+    private val signInReadDelayMs = 4000L
+    private val signInReadLimit = 15
+
+    /** A free-tier provider never waits for a check: its free models work without an account. */
+    private fun SubscriptionProviderData.awaitingSignInRead() = installed && signInRequired && !signInKnown
     /** How many times the list is read again after a sign-in was started here. */
     private var signInWatch = 0
 
@@ -965,6 +972,7 @@ class SubscriptionsController(
      */
     fun load(refresh: Boolean = false) {
         val current = ++epoch
+        signInReads = 0
         loading.value = true
         error.value = ""
         app.marketplaceRequest("GET", "/providers" + if (refresh) "?refresh=1" else "", null, { value ->
@@ -999,7 +1007,7 @@ class SubscriptionsController(
             if (selectedId.value.isNotEmpty()) loadUsage(selectedId.value)
             // A CLI that is installed answers whether it is signed in a moment later, so the
             // list is read again when that answer is still missing.
-            if (providers.value.any { it.installed && !it.signInKnown }) scheduleSignInRead()
+            if (providers.value.any { it.awaitingSignInRead() }) scheduleSignInRead() else signInReads = 0
         }, { message ->
             if (current != epoch) return@marketplaceRequest
             loading.value = false
@@ -1064,23 +1072,23 @@ class SubscriptionsController(
                     modelSource = next.modelSource
                 )
             }
-            if (providers.value.any { it.installed && !it.signInKnown }) scheduleSignInRead()
+            if (providers.value.any { it.awaitingSignInRead() }) scheduleSignInRead() else signInReads = 0
         }, { })
     }
 
     /**
      * Reads the list again in a moment, and keeps reading until every sign-in state is known.
      *
-     * A vendor CLI can take half a minute to answer on a phone. A fixed number of reads would give
-     * up on that and leave "checking" on the screen for ever, so the wait grows but never stops.
+     * A vendor CLI can take a few seconds to answer on a phone. The screen asks every 4 seconds,
+     * and stops as soon as every installed provider has answered, or after 15 reads.
      */
     private fun scheduleSignInRead() {
-        if (!providers.value.any { it.installed && !it.signInKnown }) return
-        val wait = minOf(4000L + signInReads * 2000L, 15000L)
+        if (providers.value.none { it.awaitingSignInRead() }) { signInReads = 0; return }
+        if (signInReads >= signInReadLimit) return
         signInReads++
         app.mainHandler().postDelayed({
-            if (providers.value.any { it.installed && !it.signInKnown }) refreshProviders()
-        }, wait)
+            if (providers.value.any { it.awaitingSignInRead() }) refreshProviders()
+        }, signInReadDelayMs)
     }
 
     /** Picks a provider and asks its CLI which models it can run. */
@@ -1157,6 +1165,8 @@ class SubscriptionsController(
     fun signIn(id: String) {
         app.marketplaceRequest("POST", "/providers/$id/login", app.json(), { value ->
             val terminal = value as? JSONObject ?: return@marketplaceRequest
+            // The card shows "Checking…" while the vendor's sign-in runs; the watch ends it.
+            update(id) { it.copy(signInKnown = false) }
             onSignInTerminal.accept(terminal)
             watchSignIn(id)
         }, { message ->

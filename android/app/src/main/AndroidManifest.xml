@@ -31,6 +31,12 @@
         <activity android:name=".BotAlertActivity" android:exported="false" android:excludeFromRecents="true" android:enableOnBackInvokedCallback="false" />
         <activity android:name=".BotsActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="false">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+            <!-- Makes PockoBots a choice in Settings > Default apps > Digital assistant, so the
+                 power-button or assistant gesture can open the app. No voice UI is added. -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

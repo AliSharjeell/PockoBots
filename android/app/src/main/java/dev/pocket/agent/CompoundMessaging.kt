@@ -383,7 +383,7 @@ object CompoundMessaging {
     }
 
     /**
-     * Displays the Cupertino '+' attachment modal sheet matching 6xingyv/compound.
+     * The '+' sheet: a rounded card that sits at the bottom of the chat, in the app's own style.
      */
     @JvmStatic
     fun showAttachmentSheet(
@@ -396,29 +396,87 @@ object CompoundMessaging {
         val ctx = activity
         val isDark = AgentStyle.dark
 
-        val options = arrayOf(
-            "📎 Attach file (image, video, audio, PDF, document)",
-            "⚡ Quick Prompts (Code & Review)",
-            "🔌 Connect MCP Tools",
-            "📋 Copy Current Conversation",
-            "🗑️ Clear Messages"
-        )
+        val dialog = Dialog(activity)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        AlertDialog.Builder(ctx)
-            .setTitle("Conversation Actions")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> onAttachFile.run()
-                    1 -> showQuickPromptDialog(activity, onQuickPrompt)
-                    2 -> onMcpConnect.run()
-                    3 -> {
-                        activity.copyConversation()
-                    }
-                    4 -> onClearChat.run()
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(ctx, 26).toFloat()
+                setColor(if (isDark) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt())
+                setStroke(dp(ctx, 1), if (isDark) 0x22FFFFFF.toInt() else 0x14000000.toInt())
+            }
+            setPadding(dp(ctx, 8), dp(ctx, 10), dp(ctx, 8), dp(ctx, 8))
+        }
+
+        card.addView(TextView(ctx).apply {
+            text = "Add to conversation"
+            textSize = 13f
+            letterSpacing = -0.04f
+            typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
+            setTextColor(if (isDark) 0xFF8E8E93.toInt() else 0xFF6B7280.toInt())
+            setPadding(dp(ctx, 14), dp(ctx, 4), dp(ctx, 14), dp(ctx, 8))
+        })
+
+        fun addRow(label: String, detail: String, action: () -> Unit) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
+                isClickable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            row.addView(TextView(ctx).apply {
+                text = label
+                textSize = 15f
+                letterSpacing = -0.04f
+                typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
+                setTextColor(if (isDark) 0xFFF4F4F5.toInt() else 0xFF18181B.toInt())
+            })
+            row.addView(TextView(ctx).apply {
+                text = detail
+                textSize = 11f
+                letterSpacing = -0.02f
+                typeface = AgentStyle.font(ctx)
+                setTextColor(if (isDark) 0xFF8E8E93.toInt() else 0xFF71717A.toInt())
+                setPadding(0, dp(ctx, 2), 0, 0)
+            })
+            card.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+
+        addRow("Attach a file", "Image, video, audio, PDF or document", onAttachFile::run)
+        addRow("Quick prompt", "Start with a ready-made ask", { showQuickPromptDialog(activity, onQuickPrompt) })
+        addRow("Connect MCP tools", "Add tools this bot can call", onMcpConnect::run)
+        addRow("Copy conversation", "Copy the messages as plain text", { activity.copyConversation() })
+        addRow("Clear messages", "Delete the messages in this chat", onClearChat::run)
+
+        val divider = View(ctx).apply { setBackgroundColor(if (isDark) 0x22FFFFFF.toInt() else 0x15000000.toInt()) }
+        card.addView(divider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 1)).apply {
+            topMargin = dp(ctx, 4)
+        })
+        card.addView(TextView(ctx).apply {
+            text = "Cancel"
+            textSize = 15f
+            letterSpacing = -0.04f
+            typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(if (isDark) 0xFFA1A1AA.toInt() else 0xFF52525B.toInt())
+            setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12))
+            isClickable = true
+            setOnClickListener { dialog.dismiss() }
+        })
+
+        dialog.setContentView(card)
+        dialog.window?.let { win ->
+            win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            win.setDimAmount(0.4f)
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            win.setGravity(Gravity.BOTTOM)
+        }
+        dialog.setCanceledOnTouchOutside(true)
+        dialog.show()
     }
 
     private fun showQuickPromptDialog(activity: BotsActivity, onSelect: PromptCallback) {

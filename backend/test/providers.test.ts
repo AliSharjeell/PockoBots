@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir,mkdtemp,rm,writeFile,chmod } from "node:fs/promises";
+import { access,mkdir,mkdtemp,rm,writeFile,chmod } from "node:fs/promises";
 import { MobileTasks } from "../src/mobile-tasks.js";
 import http from "node:http";
 import { Workspace } from "../src/workspace.js";
@@ -214,4 +214,57 @@ test("an error event is a failure and silence is stopped with a clear message",a
  const started=Date.now();
  await assert.rejects(executeProvider(process.execPath,["-e","setInterval(()=>{},1000)"],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal,idleTimeoutMs:300}),/stopped responding: no output/);
  assert.ok(Date.now()-started<15000,"the idle stop is timely");
+});
+
+const fileSeen=async(path:string)=>{try{await access(path);return true;}catch{return false;}};
+
+test("OpenCode and Gemini read their account from a file and never run a login probe",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-files-"));const home=join(dir,"home"),bin=join(dir,"bin");
+ await mkdir(home,{recursive:true});await mkdir(bin,{recursive:true});
+ const marker=join(dir,"login-probe");
+ const script="#!/bin/sh\ncase \"$1\" in login|auth) touch \""+marker+"\" ;; esac\nexit 1\n";
+ for(const name of ["opencode","gemini"]){await writeFile(join(bin,name),script);await chmod(join(bin,name),0o755);}
+ const before={PATH:process.env.PATH,HOME:process.env.HOME,XDG:process.env.XDG_DATA_HOME,KEY:process.env.GEMINI_API_KEY};
+ process.env.PATH=bin+":"+before.PATH;process.env.HOME=home;delete process.env.XDG_DATA_HOME;delete process.env.GEMINI_API_KEY;
+ try{
+  const providers=new SubscriptionProviders();
+  await providers.status(true);
+  const deadline=Date.now()+8000;let rows:any[]=[];
+  while(Date.now()<deadline){
+   rows=await providers.status(true);
+   if(rows.find(r=>r.id==="opencode")?.signInKnown&&rows.find(r=>r.id==="gemini")?.signInKnown)break;
+   await new Promise(r=>setTimeout(r,100));
+  }
+  const opencode=rows.find(r=>r.id==="opencode"),gemini=rows.find(r=>r.id==="gemini");
+  // A file is the whole answer, so a missing file is signed out, not unknown.
+  assert.equal(opencode.installed,true);assert.equal(opencode.signInKnown,true);assert.equal(opencode.authenticated,false);
+  assert.equal(gemini.installed,true);assert.equal(gemini.signInKnown,true);assert.equal(gemini.authenticated,false);
+  assert.equal(await fileSeen(marker),false,"neither CLI was started for a login probe");
+ }finally{
+  process.env.PATH=before.PATH;if(before.HOME===undefined)delete process.env.HOME;else process.env.HOME=before.HOME;
+  if(before.XDG===undefined)delete process.env.XDG_DATA_HOME;else process.env.XDG_DATA_HOME=before.XDG;
+  if(before.KEY===undefined)delete process.env.GEMINI_API_KEY;else process.env.GEMINI_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test("a slow CLI does not hold another provider's sign-in answer",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-slow-"));const bin=join(dir,"bin");
+ await mkdir(bin,{recursive:true});
+ await writeFile(join(bin,"codex"),"#!/bin/sh\nsleep 30\n");await chmod(join(bin,"codex"),0o755);
+ await writeFile(join(bin,"claude"),"#!/bin/sh\ncase \"$1\" in auth) echo \"Signed in as dev@example.com\";; --version) echo \"1.2.3\";; esac\nexit 0\n");await chmod(join(bin,"claude"),0o755);
+ const before=process.env.PATH;process.env.PATH=bin+":"+before;
+ try{
+  const providers=new SubscriptionProviders();await providers.status(true);
+  const start=Date.now();let claude:any=null,codexKnown:boolean|null=null;
+  while(Date.now()-start<6000){
+   const rows=await providers.status(true);
+   claude=rows.find(r=>r.id==="claude");const codex=rows.find(r=>r.id==="codex");
+   if(claude?.signInKnown){codexKnown=!!codex?.signInKnown;break;}
+   await new Promise(r=>setTimeout(r,100));
+  }
+  // Claude's answer arrives while Codex is still inside its slow probe.
+  assert.equal(claude?.signInKnown,true);assert.equal(claude?.authenticated,true);
+  assert.equal(codexKnown,false,"the hung CLI is still unknown, not signed out");
+ }finally{process.env.PATH=before;await rm(dir,{recursive:true,force:true});}
 });
