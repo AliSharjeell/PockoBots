@@ -663,6 +663,33 @@ fun ModernSubscriptionsContent(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
+            // Sign-in happens in the vendor's own terminal, so the screen asks every provider
+            // again when the owner taps this, instead of waiting for a cached reading.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "PROVIDERS",
+                    color = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.06).em,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Button(
+                    onClick = onRefresh,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PockoColors.PrimaryBlue.copy(alpha = 0.18f)),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(Icons.Rounded.Refresh, null, tint = PockoColors.PrimaryBlue, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Refresh", color = PockoColors.PrimaryBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(providers, key = { it.id }) { provider ->
                     val active = provider.id == selectedId
