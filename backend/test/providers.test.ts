@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { access,mkdir,mkdtemp,rm,writeFile,chmod } from "node:fs/promises";
+import { access,mkdir,mkdtemp,readFile,rm,writeFile,chmod } from "node:fs/promises";
 import { MobileTasks } from "../src/mobile-tasks.js";
 import http from "node:http";
 import { Workspace } from "../src/workspace.js";
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { Type } from "typebox";
-import { FREE_TIER_PROVIDERS, SubscriptionProviders, executeProvider, geminiApiKey, geminiAuthenticated, installCommand, providerCatalog, providerText, registerProviderRoutes, signedInFromOutput } from "../src/providers.js";
+import { FREE_TIER_PROVIDERS, SubscriptionProviders, executeProvider, geminiApiKey, geminiAuthenticated, geminiModelArgs, installCommand, looksLikeOpenRouterKey, openCodeSignedIn, openRouterKey, providerCatalog, providerText, registerProviderRoutes, saveOpenRouterKey, signedInFromOutput } from "../src/providers.js";
 import { Store, defaults, validateSettings } from "../src/storage.js";
 import { FALLBACK_MODELS } from "../src/provider-models.js";
 
@@ -165,6 +165,53 @@ test("OpenCode runs its free models without an account",()=>{
  for(const id of ["codex","claude","gemini","grok","cursor"])assert.equal(FREE_TIER_PROVIDERS.has(id),false,id+" needs an account");
  assert.ok(FALLBACK_MODELS.opencode.length>8);
  assert.ok(FALLBACK_MODELS.opencode.every(m=>m.id.startsWith("opencode/")));
+});
+
+test("Auto is passed to the Gemini CLI as a model, and a named model is passed as it is",()=>{
+ assert.deepEqual(geminiModelArgs("auto"),["--model","auto"]);
+ assert.deepEqual(geminiModelArgs("gemini-3.8-flash"),["--model","gemini-3.8-flash"]);
+ // The CLI's own default is Auto, so a provider default names nothing.
+ assert.deepEqual(geminiModelArgs("default"),[]);
+ assert.deepEqual(geminiModelArgs(""),[]);
+ assert.deepEqual(geminiModelArgs(undefined),[]);
+});
+
+test("an OpenRouter key is kept in the OpenCode account file, and its models follow it",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-openrouter-"));const before={XDG:process.env.XDG_DATA_HOME,KEY:process.env.OPENROUTER_API_KEY};
+ process.env.XDG_DATA_HOME=dir;delete process.env.OPENROUTER_API_KEY;
+ try{
+  assert.equal(await openRouterKey(),"");
+  assert.equal(looksLikeOpenRouterKey("sk-or-v1-abcdefghij"),true);
+  assert.equal(looksLikeOpenRouterKey("sk-or-v1-"),false);
+  assert.equal(looksLikeOpenRouterKey("sk-live-abcdefghij"),false);
+  // A key that is not an OpenRouter key is refused with the place to get one.
+  await assert.rejects(saveOpenRouterKey("hello"),/openrouter\.ai\/settings\/keys/);
+  await saveOpenRouterKey("  sk-or-v1-abcdefghij  ");
+  const saved=JSON.parse(await readFile(join(dir,"opencode","auth.json"),"utf8"));
+  assert.deepEqual(saved,{openrouter:{type:"api",key:"sk-or-v1-abcdefghij"}});
+  assert.equal(await openRouterKey(),"sk-or-v1-abcdefghij");
+  // Every other account in the file is kept, and a new key replaces the old one.
+  await writeFile(join(dir,"opencode","auth.json"),JSON.stringify({anthropic:{type:"oauth",refresh:"r",access:"a"},openrouter:{type:"api",key:"sk-or-v1-oldoldold"}}));
+  await saveOpenRouterKey("sk-or-v1-newnewnew");
+  const kept=JSON.parse(await readFile(join(dir,"opencode","auth.json"),"utf8"));
+  assert.deepEqual(kept.anthropic,{type:"oauth",refresh:"r",access:"a"});
+  assert.equal(kept.openrouter.key,"sk-or-v1-newnewnew");
+  // The environment is the CLI's other way in, and it is read first.
+  process.env.OPENROUTER_API_KEY="sk-or-v1-fromenv1234";
+  assert.equal(await openRouterKey(),"sk-or-v1-fromenv1234");
+ }finally{
+  if(before.XDG===undefined)delete process.env.XDG_DATA_HOME;else process.env.XDG_DATA_HOME=before.XDG;
+  if(before.KEY===undefined)delete process.env.OPENROUTER_API_KEY;else process.env.OPENROUTER_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test("an OpenRouter account in the OpenCode file counts as a signed-in account",()=>{
+ assert.equal(openCodeSignedIn({openrouter:{type:"api",key:"sk-or-v1-abcdefghij"}}),true);
+ assert.equal(openCodeSignedIn({anthropic:{type:"oauth",refresh:"r"}}),true);
+ assert.equal(openCodeSignedIn({openrouter:{type:"api"}}),false);
+ assert.equal(openCodeSignedIn({}),false);
+ assert.equal(openCodeSignedIn(null),false);
 });
 
 test("a Gemini API key counts as a signed-in account, like an OAuth token does",async()=>{
