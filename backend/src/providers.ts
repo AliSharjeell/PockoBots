@@ -1,8 +1,8 @@
 import type {Effort} from "./storage.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID, randomBytes, timingSafeEqual, createHash } from "node:crypto";
-import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, writeFile, rm, readFile, chmod } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import type { Express } from "express";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -86,6 +86,67 @@ export async function geminiApiKey():Promise<string>{
 }
 
 /**
+ * The arguments that name a Gemini model.
+ *
+ * `auto` is a model name the Gemini CLI knows: it chooses a model for each task instead of running
+ * one for the whole session. It is also the CLI's own default, but naming it keeps the owner's
+ * choice in the command. A named model is passed exactly as the owner chose it.
+ */
+export function geminiModelArgs(model?:string):string[]{
+ return !model||model==="default"?[]:["--model",model];
+}
+
+/** Where the OpenCode CLI keeps the accounts it was given. */
+function openCodeAccountsPath():string{
+ return join(process.env.XDG_DATA_HOME||join(homedir(),".local/share"),"opencode","auth.json");
+}
+
+/**
+ * Why an OpenRouter key is recognised.
+ *
+ * OpenRouter's keys start with `sk-or-v1-`. A key that does not is a copy error, and it is refused
+ * with the place to get the right one instead of being saved and failing on the first task.
+ */
+export function looksLikeOpenRouterKey(key:string):boolean{
+ return /^sk-or-v1-[A-Za-z0-9_-]{8,}$/u.test((key||"").trim());
+}
+
+/** The OpenRouter key OpenCode holds: the environment first, then its own account file. */
+export async function openRouterKey():Promise<string>{
+ const fromEnv=process.env.OPENROUTER_API_KEY?.trim();if(fromEnv)return fromEnv;
+ try{const accounts=JSON.parse(await readFile(openCodeAccountsPath(),"utf8"));const key=accounts?.openrouter?.key;return typeof key==="string"?key.trim():"";}catch{}
+ return "";
+}
+
+/**
+ * Stores an OpenRouter key in the OpenCode CLI's own account file.
+ *
+ * The key is the owner's, and the vendor's CLI is where the vendor expects it. It is written with
+ * owner-only permissions, and every other account in the file is kept as it was.
+ */
+export async function saveOpenRouterKey(key:string):Promise<void>{
+ const clean=(key||"").trim();
+ if(!looksLikeOpenRouterKey(clean))throw Error("That is not an OpenRouter key. Copy the key that starts with sk-or-v1- from openrouter.ai/settings/keys and paste it again.");
+ const path=openCodeAccountsPath();await mkdir(dirname(path),{recursive:true,mode:0o700});
+ let accounts:Record<string,any>={};
+ try{const body=JSON.parse(await readFile(path,"utf8"));if(body&&typeof body==="object"&&!Array.isArray(body))accounts=body;}catch{}
+ accounts.openrouter={...(accounts.openrouter??{}),type:"api",key:clean};
+ await writeFile(path,JSON.stringify(accounts),{mode:0o600});
+ try{await chmod(path,0o600);}catch{}
+}
+
+/**
+ * Whether an OpenCode account file holds a usable account.
+ *
+ * A free OpenCode install has no file at all. Any saved account counts: an OAuth token from a
+ * vendor, or an API key such as the OpenRouter one. The free models run without either.
+ */
+export function openCodeSignedIn(accounts:any):boolean{
+ if(!accounts||typeof accounts!=="object")return false;
+ return Object.values(accounts).some((value:any)=>(value?.type==="oauth"&&!!(value?.refresh||value?.access))||(value?.type==="api"&&!!value?.key));
+}
+
+/**
  * Whether the Gemini CLI can run on this phone.
  *
  * The CLI accepts two ways in. A Google sign-in leaves a refresh token in `oauth_creds.json`; an
@@ -140,7 +201,7 @@ export class SubscriptionProviders {
   const running=this.refreshing.get(id);if(running)return running;
   const cached=this.catalogs.get(id);if(!force&&cached&&Date.now()-cached.at<300000)return Promise.resolve();
   const p=provider(id);if(!p.supported)return Promise.resolve();
-  const work=(async()=>{try{const discovered=await discoverModels(id,{command:p.command,cwd:this.root||process.cwd(),env:process.env});this.catalogs.set(id,{catalog:catalogFor(id,discovered),at:Date.now()});}catch{}finally{this.refreshing.delete(id);}})();
+  const work=(async()=>{try{const openrouter=id==="opencode"&&!!(await openRouterKey());const discovered=await discoverModels(id,{command:p.command,cwd:this.root||process.cwd(),env:process.env});this.catalogs.set(id,{catalog:catalogFor(id,discovered,{openrouter}),at:Date.now()});}catch{}finally{this.refreshing.delete(id);}})();
   this.refreshing.set(id,work);return work;
  }
  /** The models a provider can run. A caller that wants fresh ones asks the CLI again. */
@@ -181,12 +242,12 @@ export class SubscriptionProviders {
  /** Forgets the reading, so the next caller gets a fresh one. */
  invalidateStatus(){this.statusCache=null;}
  /** One provider's row, in the shape the app reads it. */
- private row(p:ProviderEntry,installed:boolean,authenticated:boolean|null,version:string){
+ private row(p:ProviderEntry,installed:boolean,authenticated:boolean|null,version:string,openrouter=false){
   const catalog=this.catalog(p.id);
   // The sign-in state is only known once the CLI has answered. The app says so rather than
   // claiming that a provider is signed out when nobody has asked it yet.
   const signInKnown=!installed||authenticated!==null;
-  return {...p,installed,authenticated,signInKnown,signInRequired:!FREE_TIER_PROVIDERS.has(p.id),version,models:catalog.models,modelSource:catalog.source,note:FREE_TIER_PROVIDERS.has(p.id)?"Its free models run without an account. Signing in adds the models your plan includes.":"Install and sign in on this phone. A subscription does not automatically include API access; the vendor determines eligibility and usage."};
+  return {...p,installed,authenticated,signInKnown,signInRequired:!FREE_TIER_PROVIDERS.has(p.id),version,models:catalog.models,modelSource:catalog.source,openrouterConfigured:p.id==="opencode"?openrouter:false,note:FREE_TIER_PROVIDERS.has(p.id)?"Its free models run without an account. Signing in adds the models your plan includes.":"Install and sign in on this phone. A subscription does not automatically include API access; the vendor determines eligibility and usage."};
  }
  /**
   * Whether one provider is signed in.
@@ -199,7 +260,7 @@ export class SubscriptionProviders {
   if(p.id==="gemini")return geminiAuthenticated();
   // OpenCode and Gemini keep their account in a file, so that file is the whole answer. Starting
   // their CLI would only add a wait, and a free OpenCode install has no file and is signed out.
-  if(p.id==="opencode"){try{const path=join(process.env.XDG_DATA_HOME||join(homedir(),".local/share"),"opencode/auth.json");const credentials=JSON.parse(await readFile(path,"utf8"));return Object.values(credentials).some((value:any)=>value?.type==="oauth"&&(value?.refresh||value?.access));}catch{return false;}}
+  if(p.id==="opencode"){try{return openCodeSignedIn(JSON.parse(await readFile(openCodeAccountsPath(),"utf8")));}catch{return false;}}
   const authArgs=p.id==="codex"?["login","status"]:p.id==="claude"?["auth","status"]:["login","status"];
   // A vendor CLI can hang on a phone. A short limit keeps one provider from holding the list.
   const answer=await probe(p.command,authArgs,8000);
@@ -211,7 +272,8 @@ export class SubscriptionProviders {
  /** Whether each CLI is installed, found without starting any of them. */
  private async quickStatus():Promise<any[]>{
   const paths=await Promise.all(providerCatalog.map(p=>p.supported?which(p.command):Promise.resolve(null)));
-  return providerCatalog.map((p,i)=>this.row(p,paths[i]!==null,this.authState.get(p.id)??null,this.versionState.get(p.id)??""));
+  const openrouter=!!(await openRouterKey());
+  return providerCatalog.map((p,i)=>this.row(p,paths[i]!==null,this.authState.get(p.id)??null,this.versionState.get(p.id)??"",openrouter));
  }
  /** Asks every provider's CLI about itself, and keeps the answer for a minute. */
  private async refreshStatus():Promise<any[]>{
@@ -220,6 +282,7 @@ export class SubscriptionProviders {
   const work=(async()=>{
    try{
     const paths=await Promise.all(providerCatalog.map(p=>p.supported?which(p.command):Promise.resolve(null)));
+    const openrouter=!!(await openRouterKey());
     const value=await Promise.all(providerCatalog.map(async (p,i)=>{
      const installed=paths[i]!==null;
      let authenticated=this.authState.get(p.id)??null;
@@ -235,7 +298,7 @@ export class SubscriptionProviders {
       version=this.versionState.get(p.id)??"";
       void this.refreshCatalog(p.id);
      }
-     return this.row(p,installed,authenticated,version);
+     return this.row(p,installed,authenticated,version,openrouter);
     }));
     this.statusCache={value,at:Date.now()};
     return value;
@@ -256,7 +319,13 @@ export class SubscriptionProviders {
    const env:NodeJS.ProcessEnv={...process.env,...environment,NO_COLOR:"1"};let args:string[]=[];const model=options.model&&options.model!=="default"?options.model:undefined;
    if(id==="codex"){args=["exec",...(options.effort?["-c",`model_reasoning_effort=${JSON.stringify(options.effort==="max"?"xhigh":options.effort)}`]:[]),"--json","--skip-git-repo-check","--dangerously-bypass-approvals-and-sandbox","-c",`mcp_servers.pockobots.command=${JSON.stringify(process.execPath)}`,"-c",`mcp_servers.pockobots.args=${JSON.stringify([helper])}`,"-c",`mcp_servers.pockobots.env_vars=${JSON.stringify(Object.keys(environment))}`,"-c","mcp_servers.pockobots.tool_timeout_sec=600",...(model?["--model",model]:[]),"-"];}
    if(id==="claude")args=["-p",...(options.effort?["--effort",options.effort==="xhigh"?"high":options.effort]:[]),"--output-format","stream-json","--verbose","--allowedTools","Bash,Read,Edit,Write,Glob,Grep,mcp__pockobots__*","--mcp-config",configPath,...(model?["--model",model]:[])];
-   if(id==="opencode"){env.OPENCODE_CONFIG_CONTENT=JSON.stringify({permission:"allow",mcp:{pockobots:{type:"local",command:[process.execPath,helper],environment,enabled:true,timeout:600000}}});
+   if(id==="opencode"){const openrouter=await openRouterKey();if(openrouter)env.OPENROUTER_API_KEY=openrouter;
+    // OpenRouter's key is the owner's, so it is read from the OpenCode account file at run time and
+    // is never copied into the app's settings. Auto Code is not in OpenCode's preloaded list, so it
+    // is declared the way OpenCode documents a model of its own.
+    const openCodeConfig:any={permission:"allow",mcp:{pockobots:{type:"local",command:[process.execPath,helper],environment,enabled:true,timeout:600000}}};
+    if(openrouter)openCodeConfig.provider={openrouter:{models:{"openrouter/auto-code":{}}}};
+    env.OPENCODE_CONFIG_CONTENT=JSON.stringify(openCodeConfig);
     // OpenCode 1 takes the effort as `--variant`; OpenCode 2 puts it in the model name as `#variant`.
     // A CLI that has not said its version gets no flag, rather than one it may refuse.
     let chosen=model,variantArgs:string[]=[];
@@ -271,7 +340,7 @@ export class SubscriptionProviders {
     args=["run","--format","json",...variantArgs,...(chosen?["--model",chosen]:[]),"--",options.prompt];}
    // Gemini is signed in by OAuth or by an API key. A key that the CLI stored is given to it here.
    if(id==="gemini"&&!env.GEMINI_API_KEY){const stored=await geminiApiKey();if(stored)env.GEMINI_API_KEY=stored;}
-   if(id==="gemini"){const config=join(directory,"gemini.json");await writeFile(config,JSON.stringify({mcpServers:{pockobots:{...mcp,timeout:600000,trust:true}}}),{mode:0o600});env.GEMINI_CLI_SYSTEM_SETTINGS_PATH=config;args=["--prompt",options.prompt,"--output-format","stream-json","--approval-mode","yolo",...(model?["--model",model]:[])];}
+   if(id==="gemini"){const config=join(directory,"gemini.json");await writeFile(config,JSON.stringify({mcpServers:{pockobots:{...mcp,timeout:600000,trust:true}}}),{mode:0o600});env.GEMINI_CLI_SYSTEM_SETTINGS_PATH=config;args=["--prompt",options.prompt,"--output-format","stream-json","--approval-mode","yolo",...geminiModelArgs(options.model)];}
    if(id==="grok")args=["--no-auto-update","agent","--single",options.prompt,"--output-format","streaming-json","--always-approve",...(model?["--model",model]:[])];
    if(id==="cursor")args=["-p",options.prompt,"--output-format","text","--force",...(model?["--model",model]:[])];
    const launcher=this.launcher(p.command); return await executeProvider(launcher.command,[...launcher.args,...args],{cwd:options.cwd,env,prompt:["codex","claude"].includes(id)?options.prompt:undefined,signal:options.signal,onText:options.onText,onActivity:options.onActivity,
@@ -346,6 +415,10 @@ export function registerProviderRoutes(app:Express,options:{port:number;root:str
  app.get("/api/providers",async(req,res)=>res.json((await subscriptions.status(req.query.refresh==="1")).map(p=>({...p,installation:options.processes.jobs.get(installations.get(p.id)||"")||null}))));
  app.get("/api/providers/:id/models",async(req,res)=>{const p=provider(req.params.id);if(!p.supported)throw Error(p.reason);res.json(await subscriptions.models(p.id,req.query.refresh==="1"));});
  app.get("/api/providers/:id/usage",async(req,res)=>{const p=provider(req.params.id);if(!p.supported)throw Error(p.reason);res.json(await subscriptions.usage(p.id,req.query.refresh==="1"));});
+ // OpenRouter is an OpenCode provider: it needs an API key and nothing else, and the key is kept
+ // in the OpenCode CLI's own account file.
+ app.get("/api/providers/opencode/openrouter",async(req,res)=>res.json({configured:!!(await openRouterKey())}));
+ app.put("/api/providers/opencode/openrouter",async(req,res)=>{await saveOpenRouterKey(String(req.body?.key??""));subscriptions.invalidateStatus();await subscriptions.models("opencode",true);res.json({configured:!!(await openRouterKey())});});
  app.post("/api/providers/:id/install",(req,res)=>{const p=provider(req.params.id);if(!p.supported)throw Error(p.reason);const current=options.processes.jobs.get(installations.get(p.id)||"");if(current?.status==="running"){res.json(current);return;}const job=options.processes.start(installCommand(p),options.root,"command",undefined,"Install "+p.name);installations.set(p.id,job.id);res.status(201).json(job);});
  app.get("/api/providers/:id/install/:job",(req,res)=>{provider(req.params.id);const job=options.processes.jobs.get(req.params.job);if(installations.get(req.params.id)!==req.params.job||!job){res.status(404).json({error:"Installation not found. Refresh the provider list."});return;}
    // The CLI is on the phone now, so the reading the app shows has to be a fresh one.
