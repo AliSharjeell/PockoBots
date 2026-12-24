@@ -199,7 +199,7 @@ export async function createApp(options: {
       jobs: [...processes.jobs.values()],
       projects: projects.list(),
       mobileTasks: mobile.list(),
-      groups: groups.list(), bots: bots.list(), botEngineEnabled: bots.enabled, connectors: connectors.list(), sharedMemory: bots.sharedMemoryText(),
+      groups: groups.list(), bots: bots.list(), botEngineEnabled: bots.enabled, connectors: connectors.list(), sharedMemory: bots.sharedMemoryText(), setup: bots.setupStatus(),
       webhooks: webhooks.getConfig(port),
     });
   });
@@ -340,6 +340,9 @@ export async function createApp(options: {
   app.put("/api/bots/:id/memory", async (req, res) => res.json(await bots.setMemory(req.params.id, String(req.body?.text ?? ""))));
   // A short summary replaces the older part of the sent history; the visible messages stay.
   app.post("/api/bots/:id/summarize", async (req, res) => res.json({ summary: await bots.summarize(req.params.id), context: bots.context(req.params.id) }));
+  // A turn that the app stopped is offered again, with what it already did.
+  app.get("/api/checkpoints", (_req, res) => res.type("json").send(redact(bots.interrupted())));
+  app.post("/api/checkpoints/:id/resume", async (req, res) => res.status(202).json(await bots.resumeCheckpoint(req.params.id)));
   app.delete("/api/bots/:id", async (req, res) => { await bots.remove(req.params.id); res.json({ ok: true }); });
   app.post("/api/bots/:id/read", async (req,res)=>res.json(await bots.markRead(req.params.id,req.body.messageId)));
   app.post("/api/bots/:id/messages", async (req, res) => {
