@@ -338,6 +338,8 @@ export async function createApp(options: {
   app.get("/api/memory/shared", (_req, res) => res.json({ text: bots.sharedMemoryText() }));
   app.put("/api/memory/shared", async (req, res) => res.json({ text: await bots.saveSharedMemory(String(req.body?.text ?? "")) }));
   app.put("/api/bots/:id/memory", async (req, res) => res.json(await bots.setMemory(req.params.id, String(req.body?.text ?? ""))));
+  // A short summary replaces the older part of the sent history; the visible messages stay.
+  app.post("/api/bots/:id/summarize", async (req, res) => res.json({ summary: await bots.summarize(req.params.id), context: bots.context(req.params.id) }));
   app.delete("/api/bots/:id", async (req, res) => { await bots.remove(req.params.id); res.json({ ok: true }); });
   app.post("/api/bots/:id/read", async (req,res)=>res.json(await bots.markRead(req.params.id,req.body.messageId)));
   app.post("/api/bots/:id/messages", async (req, res) => {
