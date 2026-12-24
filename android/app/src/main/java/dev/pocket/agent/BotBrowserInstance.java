@@ -109,6 +109,7 @@ public class BotBrowserInstance {
         public volatile String title = "";
         public volatile int progress = 0;
         public volatile boolean loading = false;
+        public volatile boolean pageFinishedAfterNav = false;
         public volatile String lastError = "";
         public volatile boolean canGoBack = false;
         public volatile boolean canGoForward = false;
@@ -193,6 +194,7 @@ public class BotBrowserInstance {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 tab.loading = true;
+                tab.pageFinishedAfterNav = false;
                 tab.progress = 0;
                 tab.url = url != null ? url : "about:blank";
                 tab.lastError = "";
@@ -206,6 +208,7 @@ public class BotBrowserInstance {
                 super.onPageFinished(view, url);
                 tab.loading = false;
                 tab.progress = 100;
+                tab.pageFinishedAfterNav = true;
                 if (url != null) tab.url = url;
                 String title = view.getTitle();
                 if (title != null && !title.isEmpty()) tab.title = title;
@@ -311,6 +314,11 @@ public class BotBrowserInstance {
         return active != null && active.loading;
     }
 
+    public boolean hasPageFinished() {
+        Tab active = getActiveTab();
+        return active != null && active.pageFinishedAfterNav && !active.loading && active.progress >= 95;
+    }
+
     public String getLastError() {
         Tab active = getActiveTab();
         return active == null ? "" : active.lastError;
@@ -373,14 +381,18 @@ public class BotBrowserInstance {
         Tab current = getActiveTab();
         if (current != null) {
             current.loading = true;
+            current.pageFinishedAfterNav = false;
             current.progress = 0;
             current.lastError = "";
         }
         mainHandler.post(() -> {
             Tab active = getActiveTab();
             if (active == null) return;
+            active.webView.stopLoading();
             active.loading = true;
+            active.pageFinishedAfterNav = false;
             active.progress = 0;
+            active.url = target;
             active.navigationCount.incrementAndGet();
             active.webView.loadUrl(target);
         });

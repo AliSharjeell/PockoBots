@@ -507,13 +507,13 @@ public class BotBrowserServer extends Thread {
         if (waitForStart) {
             long started = System.currentTimeMillis() + 6000;
             while (System.currentTimeMillis() < started && browser.navigationCount() == beforeNavCount) {
-                Thread.sleep(40);
+                Thread.sleep(30);
             }
         }
-        long deadline = System.currentTimeMillis() + 9000;
+        long deadline = System.currentTimeMillis() + 10000;
         while (System.currentTimeMillis() < deadline) {
             Thread.sleep(60);
-            if (!browser.isLoading() && browser.getLoadProgress() >= 95) {
+            if (browser.hasPageFinished()) {
                 Thread.sleep(140);
                 break;
             }
