@@ -108,7 +108,7 @@ public class BotBrowserView extends LinearLayout {
         urlInput.setTextSize(13);
         urlInput.setTextColor(AgentStyle.TEXT);
         urlInput.setHintTextColor(AgentStyle.MUTED);
-        urlInput.setHint("Search Google or enter URL...");
+        urlInput.setHint("OpenBUA · Search or enter URL...");
         urlInput.setBackgroundColor(Color.TRANSPARENT);
         urlInput.setPadding(dp(8), dp(8), dp(4), dp(8));
         urlInput.setEllipsize(TextUtils.TruncateAt.END);
@@ -208,15 +208,51 @@ public class BotBrowserView extends LinearLayout {
 
         addView(topBar, new LayoutParams(-1, -2));
 
-        // --- The strip of tabs ---
+        // --- OpenBUA Brand Badge + Tab Strip ---
+        LinearLayout tabRow = new LinearLayout(context);
+        tabRow.setOrientation(HORIZONTAL);
+        tabRow.setGravity(Gravity.CENTER_VERTICAL);
+        tabRow.setPadding(dp(8), dp(2), dp(6), dp(2));
+
+        LinearLayout openbuaBadge = new LinearLayout(context);
+        openbuaBadge.setOrientation(HORIZONTAL);
+        openbuaBadge.setGravity(Gravity.CENTER_VERTICAL);
+        openbuaBadge.setPadding(dp(9), dp(4), dp(10), dp(4));
+        android.graphics.drawable.GradientDrawable badgeBg = new android.graphics.drawable.GradientDrawable();
+        badgeBg.setColor(0xFF0C1220);
+        badgeBg.setCornerRadius(dp(14));
+        badgeBg.setStroke(dp(1), 0x8838BDF8);
+        openbuaBadge.setBackground(badgeBg);
+
+        View statusDot = new View(context);
+        android.graphics.drawable.GradientDrawable dotBg = new android.graphics.drawable.GradientDrawable();
+        dotBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        dotBg.setColor(0xFF38BDF8);
+        statusDot.setBackground(dotBg);
+        LayoutParams dotParams = new LayoutParams(dp(7), dp(7));
+        dotParams.setMargins(0, 0, dp(6), 0);
+        openbuaBadge.addView(statusDot, dotParams);
+
+        TextView brandLabel = new TextView(context);
+        brandLabel.setText("OpenBUA");
+        brandLabel.setTextSize(11);
+        brandLabel.setTypeface(AgentStyle.font(context), Typeface.BOLD);
+        brandLabel.setTextColor(0xFFF8FAFC);
+        openbuaBadge.addView(brandLabel);
+
+        LayoutParams brandParams = new LayoutParams(-2, dp(28));
+        brandParams.setMargins(0, 0, dp(6), 0);
+        tabRow.addView(openbuaBadge, brandParams);
+
         HorizontalScrollView tabScroll = new HorizontalScrollView(context);
         tabScroll.setHorizontalScrollBarEnabled(false);
         tabStrip = new LinearLayout(context);
         tabStrip.setOrientation(HORIZONTAL);
         tabStrip.setGravity(Gravity.CENTER_VERTICAL);
-        tabStrip.setPadding(dp(8), dp(4), dp(8), dp(4));
+        tabStrip.setPadding(dp(2), dp(2), dp(6), dp(2));
         tabScroll.addView(tabStrip, new LayoutParams(-2, -2));
-        addView(tabScroll, new LayoutParams(-1, dp(40)));
+        tabRow.addView(tabScroll, new LayoutParams(0, -1, 1));
+        addView(tabRow, new LayoutParams(-1, dp(40)));
 
         // Subtle divider
         View divider = new View(context);

@@ -48,6 +48,31 @@ public class BotBrowserInstance {
     private final BotCredentials credentials;
 
     public static final String DEFAULT_HOME_URL = "https://www.google.com";
+    private static volatile String cachedCursorScript = null;
+
+    private String getCursorScript() {
+        String cached = cachedCursorScript;
+        if (cached != null) return cached;
+        try (java.io.InputStream in = context.getAssets().open("openbua-cursor.js")) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            cached = out.toString("UTF-8");
+            cachedCursorScript = cached;
+            return cached;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private void injectCursor(WebView view) {
+        if (view == null) return;
+        String script = getCursorScript();
+        if (!script.isEmpty()) {
+            view.evaluateJavascript(script, null);
+        }
+    }
 
     /**
      * The script that watches for a login and asks for a known one back.
@@ -85,6 +110,8 @@ public class BotBrowserInstance {
         public volatile int progress = 0;
         public volatile boolean loading = false;
         public volatile String lastError = "";
+        public volatile boolean canGoBack = false;
+        public volatile boolean canGoForward = false;
         public final AtomicLong navigationCount = new AtomicLong(0);
         volatile CompletableFuture<String> pendingDomFuture = null;
         final java.util.concurrent.ConcurrentHashMap<String, CompletableFuture<String>> pendingBridgeCalls =
@@ -166,8 +193,11 @@ public class BotBrowserInstance {
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
                 tab.loading = true;
+                tab.progress = 0;
                 tab.url = url != null ? url : "about:blank";
                 tab.lastError = "";
+                tab.canGoBack = view.canGoBack();
+                tab.canGoForward = view.canGoForward();
                 notifyPageChanged(tab);
             }
 
@@ -179,9 +209,12 @@ public class BotBrowserInstance {
                 if (url != null) tab.url = url;
                 String title = view.getTitle();
                 if (title != null && !title.isEmpty()) tab.title = title;
+                tab.canGoBack = view.canGoBack();
+                tab.canGoForward = view.canGoForward();
                 // The session of this page is written to disk now, so a restart does not lose it.
                 flushCookies();
                 view.evaluateJavascript(CREDENTIAL_SCRIPT, null);
+                injectCursor(view);
                 notifyPageChanged(tab);
             }
 
@@ -218,6 +251,8 @@ public class BotBrowserInstance {
         tabs.add(tab);
         if (startUrl != null && !startUrl.isEmpty()) {
             tab.url = startUrl;
+            tab.loading = true;
+            tab.progress = 0;
             mainHandler.post(() -> {
                 tab.navigationCount.incrementAndGet();
                 webView.loadUrl(startUrl);
@@ -335,9 +370,17 @@ public class BotBrowserInstance {
 
     public void navigate(String url) {
         final String target = resolveInputUrl(url);
+        Tab current = getActiveTab();
+        if (current != null) {
+            current.loading = true;
+            current.progress = 0;
+            current.lastError = "";
+        }
         mainHandler.post(() -> {
             Tab active = getActiveTab();
             if (active == null) return;
+            active.loading = true;
+            active.progress = 0;
             active.navigationCount.incrementAndGet();
             active.webView.loadUrl(target);
         });
@@ -462,12 +505,12 @@ public class BotBrowserInstance {
 
     public boolean canGoBack() {
         Tab active = getActiveTab();
-        return active != null && active.webView.canGoBack();
+        return active != null && active.canGoBack;
     }
 
     public boolean canGoForward() {
         Tab active = getActiveTab();
-        return active != null && active.webView.canGoForward();
+        return active != null && active.canGoForward;
     }
 
     // --- JavaScript Bridge Gateway ---
@@ -529,7 +572,10 @@ public class BotBrowserInstance {
             "var __done=function(val){try{window.PocketBotBridge.onBridgeResult(__reqId,typeof val==='string'?val:JSON.stringify(val));}catch(e){}};" +
             "(async function(){" + scriptBody + "})().then(__done,function(err){__done({ok:false,error:String((err&&err.message)||err)});});" +
             "})();";
-        mainHandler.post(() -> tab.webView.evaluateJavascript(wrapped, null));
+        mainHandler.post(() -> {
+            injectCursor(tab.webView);
+            tab.webView.evaluateJavascript(wrapped, null);
+        });
         mainHandler.postDelayed(() -> {
             CompletableFuture<String> pending = tab.pendingBridgeCalls.remove(reqId);
             if (pending != null && !pending.isDone()) {
@@ -619,6 +665,7 @@ public class BotBrowserInstance {
             "  const el = candidates[i];" +
             "  if (seenEl.has(el)) continue;" +
             "  seenEl.add(el);" +
+            "  if (el.closest && el.closest('#openbua-cursor-root')) continue;" +
             "  if (!isVisible(el)) continue;" +
             "  const rect = el.getBoundingClientRect();" +
             "  if (!query && (rect.bottom < -300 || rect.top > winH + 1200)) continue;" +
@@ -673,7 +720,9 @@ public class BotBrowserInstance {
             "if (includeText) {" +
             "  const root = document.querySelector('[role=\"dialog\"],[role=\"alertdialog\"],dialog[open]') || document.querySelector('main,[role=\"main\"],article') || document.body;" +
             "  if (root) {" +
+            "    const curEl = document.getElementById('openbua-cursor-root'); const prevVis = curEl ? curEl.style.display : ''; if (curEl) curEl.style.display = 'none';" +
             "    const raw = (root.innerText || '').replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').trim();" +
+            "    if (curEl) curEl.style.display = prevVis;" +
             "    if (query) {" +
             "      const lines = raw.split('\\n').map(l => l.trim()).filter(l => l && l.toLowerCase().includes(query));" +
             "      pageText = lines.slice(0, 15).join('\\n').slice(0, 1400);" +
@@ -682,6 +731,7 @@ public class BotBrowserInstance {
             "    }" +
             "  }" +
             "}" +
+            "try { if (window.__openbuaCursor) window.__openbuaCursor.scan(); } catch(e) {}" +
             "return { url: location.href, title: document.title || '', totalElements: total, offset, nextOffset, query: query || undefined, scroll: { top: scrollTop, max: scrollMax, percent: scrollPercent, atTop: scrollTop <= 4, atBottom: scrollMax <= 4 || scrollTop >= scrollMax - 8 }, elements: slice, pageText };";
 
         String fallback = "{\"url\":" + org.json.JSONObject.quote(active.url) + ",\"title\":" + org.json.JSONObject.quote(active.title) + ",\"elements\":[]}";
@@ -732,11 +782,13 @@ public class BotBrowserInstance {
             "    if (el.focus) el.focus();" +
             "    const r = el.getBoundingClientRect();" +
             "    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;" +
+            "    const lbl = (el.getAttribute('aria-label')||el.innerText||el.value||'').replace(/\\s+/g,' ').trim().slice(0,80);" +
+            "    try { if (window.__openbuaCursor) window.__openbuaCursor.clickAt(cx, cy, lbl.slice(0, 28)); } catch(e) {}" +
             "    for (const ev of ['pointerdown','mousedown','pointerup','mouseup']) {" +
             "      try { el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, clientX: cx, clientY: cy })); } catch(e) {}" +
             "    }" +
             "    el.click();" +
-            "    return JSON.stringify({ ok: true, tag: (el.tagName||'').toLowerCase(), label: (el.getAttribute('aria-label')||el.innerText||el.value||'').replace(/\\s+/g,' ').trim().slice(0,80) });" +
+            "    return JSON.stringify({ ok: true, tag: (el.tagName||'').toLowerCase(), label: lbl });" +
             "  } catch (err) {" +
             "    return JSON.stringify({ ok: false, error: String((err && err.message) || err) });" +
             "  }" +
@@ -748,6 +800,7 @@ public class BotBrowserInstance {
                 future.complete(answer(false, "The browser has no page open."));
                 return;
             }
+            injectCursor(active.webView);
             active.webView.evaluateJavascript(js, result -> future.complete(readAnswer(result)));
         });
         return future;
@@ -790,6 +843,7 @@ public class BotBrowserInstance {
             "    }" +
             "    el.scrollIntoView({ block: 'center', inline: 'center' });" +
             "    el.focus();" +
+            "    try { const br = el.getBoundingClientRect(); if (window.__openbuaCursor) window.__openbuaCursor.typeAt(br.left + br.width / 2, br.top + br.height / 2, (el.placeholder || el.getAttribute('aria-label') || '').slice(0, 24)); } catch(e) {}" +
             "    const value = %s ? %s : (el.value || el.textContent || '') + %s;" +
             "    if (el.isContentEditable) {" +
             "      el.textContent = value;" +
@@ -824,6 +878,7 @@ public class BotBrowserInstance {
                 future.complete(answer(false, "The browser has no page open."));
                 return;
             }
+            injectCursor(active.webView);
             active.webView.evaluateJavascript(js, result -> future.complete(readAnswer(result)));
         });
         return future;
@@ -853,6 +908,7 @@ public class BotBrowserInstance {
                 future.complete(answer(false, "The browser has no page open."));
                 return;
             }
+            injectCursor(active.webView);
             active.webView.evaluateJavascript(js, result -> future.complete(readAnswer(result)));
         });
         return future;
@@ -884,6 +940,7 @@ public class BotBrowserInstance {
             "else box.scrollTop=Math.min(max,before+step);" +
             "const after=Math.round(box.scrollTop);" +
             "const percent=max>0?Math.min(100,Math.round((after/max)*100)):100;" +
+            "try{if(window.__openbuaCursor)window.__openbuaCursor.scroll(dir);}catch(e){}" +
             "return JSON.stringify({ok:true,direction:dir,movedPx:after-before,beforeTop:before,afterTop:after,maxScroll:max,percent,atTop:after<=4,atBottom:max<=4||after>=max-8});" +
             "}catch(e){return JSON.stringify({ok:false,error:String(e)});}" +
             "})();";
@@ -893,6 +950,7 @@ public class BotBrowserInstance {
                 future.complete(answer(false, "The browser has no page open."));
                 return;
             }
+            injectCursor(active.webView);
             active.webView.evaluateJavascript(js, result -> future.complete(readAnswer(result)));
         });
         return future;
@@ -955,6 +1013,7 @@ public class BotBrowserInstance {
             "      const vh = window.innerHeight || 800; const step = Number(s.amount) > 0 ? Number(s.amount) : Math.round(vh * 0.75);" +
             "      const max = Math.max(0, box.scrollHeight - vh);" +
             "      if (dir === 'top') box.scrollTop = 0; else if (dir === 'bottom') box.scrollTop = max; else if (dir === 'up') box.scrollTop = Math.max(0, box.scrollTop - step); else box.scrollTop = Math.min(max, box.scrollTop + step);" +
+            "      try { if (window.__openbuaCursor) window.__openbuaCursor.scroll(dir); } catch(e) {}" +
             "      results.push({ index: i, op, ok: true, elapsedMs: Date.now() - st0, message: 'Scrolled ' + dir }); completed++;" +
             "    } else if (op === 'key') {" +
             "      const k = String(s.key || 'Enter'); const el = document.activeElement || document.body;" +
@@ -968,6 +1027,7 @@ public class BotBrowserInstance {
             "      if (!el) throw new Error('Target not found: ' + (s.id || s.text || s.selector || 'unknown'));" +
             "      el.scrollIntoView({ block: 'center', inline: 'center' }); if (el.focus) el.focus();" +
             "      const r = el.getBoundingClientRect(); const cx = r.left + r.width/2, cy = r.top + r.height/2;" +
+            "      try { if (window.__openbuaCursor) window.__openbuaCursor.clickAt(cx, cy, textOf(el).slice(0, 26)); } catch(e) {}" +
             "      for (const ev of ['pointerdown','mousedown','pointerup','mouseup']) { try { el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, clientX: cx, clientY: cy })); } catch(e) {} }" +
             "      el.click();" +
             "      results.push({ index: i, op, ok: true, elapsedMs: Date.now() - st0, message: 'Clicked ' + (textOf(el) || el.tagName).slice(0, 60) }); completed++;" +
@@ -977,6 +1037,7 @@ public class BotBrowserInstance {
             "      const valStr = String(s.value !== undefined ? s.value : (s.text_value !== undefined ? s.text_value : (s.id || s.selector ? (s.text || '') : '')));" +
             "      const clear = s.clear !== undefined ? !!s.clear : (op === 'fill');" +
             "      el.scrollIntoView({ block: 'center', inline: 'center' }); el.focus();" +
+            "      try { const br = el.getBoundingClientRect(); if (window.__openbuaCursor) window.__openbuaCursor.typeAt(br.left + br.width/2, br.top + br.height/2, (el.placeholder || '').slice(0, 24)); } catch(e) {}" +
             "      const tag = (el.tagName || '').toLowerCase();" +
             "      if (tag === 'select') {" +
             "        const opts = Array.from(el.options || []); const m = opts.find(o => o.value === valStr || (o.label||o.textContent||'').trim().toLowerCase() === valStr.trim().toLowerCase());" +
@@ -1061,6 +1122,11 @@ public class BotBrowserInstance {
             active.webView.dispatchTouchEvent(up);
             down.recycle();
             up.recycle();
+            injectCursor(active.webView);
+            active.webView.evaluateJavascript(
+                "try{var d=window.devicePixelRatio||1;if(window.__openbuaCursor)window.__openbuaCursor.clickAt(" + x + "/d," + y + "/d,'Tap');}catch(e){}",
+                null
+            );
         });
     }
 
