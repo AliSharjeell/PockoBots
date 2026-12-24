@@ -120,7 +120,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             try{
                 String incoming;
                 try(java.io.InputStream stream=getContentResolver().openInputStream(uri)){
-                    incoming=stream==null?"":new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                    incoming=readAll(stream);
                 }
                 EditText field=memoryField();
                 if(field==null){Toast.makeText(this,"Open a bot first",Toast.LENGTH_SHORT).show();return;}
@@ -158,7 +158,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             try{
                 String body;
                 try(java.io.InputStream stream=getContentResolver().openInputStream(uri)){
-                    body=stream==null?"":new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                    body=readAll(stream);
                 }
                 final JSONObject document=new JSONObject(body);
                 new AlertDialog.Builder(this).setTitle("Restore this backup?").setMessage("It replaces the bots, memories and shared memory with what the file holds.")
@@ -309,6 +309,14 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             if(selected.isEmpty()){Toast.makeText(this,"Open a bot to change its own memory",Toast.LENGTH_SHORT).show();return;}
             request("PUT","/bots/"+selected+"/memory",json("text",text),saved->{refresh(false);if(tell)Toast.makeText(this,"Bot memory saved",Toast.LENGTH_SHORT).show();});
         }
+    }
+    /** Reads a whole stream as text, on every Android version this app supports. */
+    private static String readAll(java.io.InputStream stream)throws java.io.IOException{
+        if(stream==null)return "";
+        java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+        byte[] buffer=new byte[8192];int count;
+        while((count=stream.read(buffer))!=-1)out.write(buffer,0,count);
+        return new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
     }
     /** One JSON file with the bots, the settings and the memories. */
     void exportBackup(){
