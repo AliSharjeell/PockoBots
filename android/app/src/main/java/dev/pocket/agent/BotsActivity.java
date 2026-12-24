@@ -34,6 +34,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private androidx.activity.result.ActivityResultLauncher<String> memoryExport;
     private String memoryTarget="shared",memoryExportText="";
     private EditText privateMemoryField,sharedMemoryField;
+    private androidx.activity.result.ActivityResultLauncher<String> backupSave;
+    private androidx.activity.result.ActivityResultLauncher<String[]> backupPick;
+    private String backupText="";
     /** The provider and model lists of the chat menu, kept so a tap on them shows something at once. */
     private JSONArray providerList;private JSONObject modelCatalogue;private String modelCatalogueProvider="";
     interface Result {void done(Object value)throws Exception;}
@@ -139,6 +142,29 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                 }
                 Toast.makeText(this,"Memory written to the file",Toast.LENGTH_SHORT).show();
             }catch(Exception error){Toast.makeText(this,"Couldn't write that file: "+error.getMessage(),Toast.LENGTH_LONG).show();}
+        });
+        backupSave=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),uri->{
+            if(uri==null)return;
+            try{
+                try(java.io.OutputStream stream=getContentResolver().openOutputStream(uri)){
+                    if(stream==null)throw new java.io.IOException("no stream");
+                    stream.write(backupText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                Toast.makeText(this,"Backup written to the file",Toast.LENGTH_SHORT).show();
+            }catch(Exception error){Toast.makeText(this,"Couldn't write the backup: "+error.getMessage(),Toast.LENGTH_LONG).show();}
+        });
+        backupPick=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),uri->{
+            if(uri==null)return;
+            try{
+                String body;
+                try(java.io.InputStream stream=getContentResolver().openInputStream(uri)){
+                    body=stream==null?"":new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                }
+                final JSONObject document=new JSONObject(body);
+                new AlertDialog.Builder(this).setTitle("Restore this backup?").setMessage("It replaces the bots, memories and shared memory with what the file holds.")
+                    .setPositiveButton("Restore",(dialog,which)->request("POST","/backup/restore",document,value->{refresh(true);Toast.makeText(this,((JSONObject)value).optString("message","Restored"),Toast.LENGTH_LONG).show();}))
+                    .setNegativeButton("Cancel",null).show();
+            }catch(Exception error){Toast.makeText(this,"Couldn't read that file: "+error.getMessage(),Toast.LENGTH_LONG).show();}
         });
         screenshot=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{
             if(ScreenshotPlan.afterConsent(result.getResultCode(),result.getData()!=null)!=ScreenshotPlan.CAPTURING){Toast.makeText(this,ScreenshotPlan.MESSAGE_DENIED,Toast.LENGTH_LONG).show();return;}
@@ -283,6 +309,55 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             if(selected.isEmpty()){Toast.makeText(this,"Open a bot to change its own memory",Toast.LENGTH_SHORT).show();return;}
             request("PUT","/bots/"+selected+"/memory",json("text",text),saved->{refresh(false);if(tell)Toast.makeText(this,"Bot memory saved",Toast.LENGTH_SHORT).show();});
         }
+    }
+    /** One JSON file with the bots, the settings and the memories. */
+    void exportBackup(){
+        requestQuiet("GET","/backup",null,value->{
+            backupText=String.valueOf(value);
+            backupSave.launch("pockobots-backup.json");
+        },()->Toast.makeText(this,"Couldn't prepare the backup",Toast.LENGTH_LONG).show(),true);
+    }
+    /** Restores a backup file after the owner confirms it. */
+    void importBackup(){
+        if(backupPick!=null)backupPick.launch(new String[]{"application/json","text/plain","*/*"});
+    }
+    /** The turns the app stopped, offered again with what they already did. */
+    private void showCheckpoints(){
+        if(thread==null||selected.isEmpty())return;
+        requestQuiet("GET","/checkpoints",null,value->{
+            if(!(value instanceof JSONArray)||thread==null)return;
+            JSONArray list=(JSONArray)value;
+            java.util.HashSet<String> dismissed=new java.util.HashSet<>(getSharedPreferences("bot-setup",0).getStringSet("dismissed-checkpoints",new java.util.HashSet<>()));
+            for(int i=0;i<list.length();i++){
+                JSONObject checkpoint=list.optJSONObject(i);if(checkpoint==null)continue;
+                if(!selected.equals(checkpoint.optString("botId")))continue;
+                String id=checkpoint.optString("id");if(id.isEmpty()||dismissed.contains(id))continue;
+                String text=checkpoint.optString("text","").trim();
+                LinearLayout card=column();card.setPadding(dp(14),dp(12),dp(14),dp(12));
+                card.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,18,true));
+                TextView title=text("Interrupted: "+(text.length()>60?text.substring(0,60)+"\u2026":text),13);title.setTextColor(AgentStyle.TEXT);card.addView(title);
+                LinearLayout actions=row();
+                TextView resume=memoryButton("Resume",()->requestQuiet("POST","/checkpoints/"+id+"/resume",null,v->refresh(true),()->Toast.makeText(this,"Couldn't resume this turn",Toast.LENGTH_LONG).show(),true));
+                TextView dismiss=memoryButton("Dismiss",()->{
+                    java.util.HashSet<String> next=new java.util.HashSet<>(getSharedPreferences("bot-setup",0).getStringSet("dismissed-checkpoints",new java.util.HashSet<>()));
+                    next.add(id);getSharedPreferences("bot-setup",0).edit().putStringSet("dismissed-checkpoints",next).apply();refresh(true);
+                });
+                actions.addView(resume);actions.addView(dismiss);card.addView(actions);
+                thread.addView(card,new LinearLayout.LayoutParams(-1,-2));
+            }
+        },()->{},false);
+    }
+    /** One explanation of battery optimization, before the first turn, and never again. */
+    private void askBatteryOnce(){
+        android.content.SharedPreferences setup=getSharedPreferences("bot-setup",0);
+        if(setup.getBoolean("battery-asked",false))return;
+        android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
+        if(power==null||power.isIgnoringBatteryOptimizations(getPackageName())){setup.edit().putBoolean("battery-asked",true).apply();return;}
+        setup.edit().putBoolean("battery-asked",true).apply();
+        new AlertDialog.Builder(this).setTitle("Keep bots working in the background")
+            .setMessage("Android can stop a long task when the screen is off. Allow PockoBots to ignore battery optimization so a bot can finish its work.")
+            .setPositiveButton("Open settings",(dialog,which)->{try{startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}catch(Exception ignored){}})
+            .setNegativeButton("Not now",null).show();
     }
     /** The microphone button: asks for the microphone once, then listens for one message. */
     void askVoiceInput(){
@@ -660,6 +735,11 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void inbox(){
+        // The first-run setup says what it made, or why it stopped.
+        if(state!=null){
+            String setup=state.optString("setup","");
+            if(!setup.isEmpty())body.addView(muted(setup,12));
+        }
         if(homeResults!=null&&homeResults.isAttachedToWindow()){renderInbox(homeResults);return;}
         body.removeAllViews();LinearLayout list=column();homeResults=list;
         body.addView(new AgentSearchBar(this,"Search bots and groups",homeSearchQuery,value->{homeSearchQuery=value;renderInbox(list);}));
@@ -780,6 +860,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void renderThread(){
+        // A stopped turn is offered again at the top of the chat.
+        main.postDelayed(this::showCheckpoints,400);
+        askBatteryOnce();
         if(thread==null||detail==null||!screen.equals("Chat"))return;
         chatScroll.beginUpdate();
         JSONObject bot=detail.optJSONObject("bot");JSONArray messages=detail.optJSONArray("messages");

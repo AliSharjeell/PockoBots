@@ -340,6 +340,9 @@ export async function createApp(options: {
   app.put("/api/bots/:id/memory", async (req, res) => res.json(await bots.setMemory(req.params.id, String(req.body?.text ?? ""))));
   // A short summary replaces the older part of the sent history; the visible messages stay.
   app.post("/api/bots/:id/summarize", async (req, res) => res.json({ summary: await bots.summarize(req.params.id), context: bots.context(req.params.id) }));
+  // One backup file for the whole app, and a restore from one.
+  app.get("/api/backup", async (req, res) => res.json(bots.backup(await store.read("settings", {}), req.query.keys === "1", bots.summaries())));
+  app.post("/api/backup/restore", async (req, res) => res.json(await bots.restore(req.body)));
   // A turn that the app stopped is offered again, with what it already did.
   app.get("/api/checkpoints", (_req, res) => res.type("json").send(redact(bots.interrupted())));
   app.post("/api/checkpoints/:id/resume", async (req, res) => res.status(202).json(await bots.resumeCheckpoint(req.params.id)));
