@@ -212,11 +212,10 @@ object CompoundMessaging {
             true
         }
         bubbleFrame.setOnClickListener(showReactionBar)
-        bubbleFrame.setOnLongClickListener(showReactionLong)
         bubbleLayout.setOnClickListener(showReactionBar)
-        bubbleLayout.setOnLongClickListener(showReactionLong)
         messageText.setOnClickListener(showReactionBar)
-        messageText.setOnLongClickListener(showReactionLong)
+        // A long press selects and copies the text, which is what Android does by default.
+        messageText.isLongClickable=false
 
         contentCol.addView(bubbleFrame)
         row.addView(contentCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
