@@ -189,6 +189,7 @@ public class MobileOverlayService extends Service {
                 if(mobileLive())icon(controls,"pause","Pause Mobile Use",()->control("pause"));
                 if(mobileLive())icon(controls,"stop","Stop Mobile Use",()->control("stop"));
                 if(!mobileLive()&&job!=null)icon(controls,"stop","Stop current bot task",()->requests.execute(()->{try{api.request("POST","/bots/"+ownerId+"/jobs/"+job.optString("id")+"/cancel",new JSONObject());pollSoon();}catch(Exception error){main.post(()->{feedback=error.getMessage();render();});}}));
+                icon(controls,"mic","Speak a message",()->attach(OverlayAttachActivity.MODE_VOICE));
                 icon(controls,"camera","Take a screenshot and send it",()->attach(null));
                 icon(controls,"image","Attach a picture",()->attach(OverlayAttachActivity.MODE_IMAGE));
                 icon(controls,"open","Open bot chat",()->startActivity(new Intent(this,BotsActivity.class).putExtra("botId",ownerId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));

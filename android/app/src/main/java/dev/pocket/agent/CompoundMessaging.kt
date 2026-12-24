@@ -222,6 +222,21 @@ object CompoundMessaging {
         row.addView(contentCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         thread.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        // A bot reply can be read aloud. Nothing is spoken until this button is pressed.
+        if (!isUser && text.isNotBlank()) {
+            val speakRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.LEFT
+                setPadding(dp(ctx, 52), 0, 0, dp(ctx, 4))
+            }
+            val speaker = AgentIcon(ctx, "volume", "Read this message aloud", Runnable {
+                if (VoiceSpeaker.isSpeaking()) VoiceSpeaker.stop() else VoiceSpeaker.speak(ctx, text)
+            })
+            speaker.setIconTint(AgentStyle.MUTED)
+            speaker.setBackground(null)
+            speakRow.addView(speaker, LinearLayout.LayoutParams(dp(ctx, 30), dp(ctx, 30)))
+            thread.addView(speakRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
     }
 
     /**

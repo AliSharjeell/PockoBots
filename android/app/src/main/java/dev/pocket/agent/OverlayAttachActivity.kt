@@ -20,6 +20,7 @@ import java.io.File
 class OverlayAttachActivity : androidx.activity.ComponentActivity() {
     private lateinit var consent: androidx.activity.result.ActivityResultLauncher<Intent>
     private lateinit var picker: androidx.activity.result.ActivityResultLauncher<PickVisualMediaRequest>
+    private lateinit var microphone: androidx.activity.result.ActivityResultLauncher<String>
     private var mode = MODE_SCREENSHOT
     private var bot = ""
     private var state = ScreenshotPlan.IDLE
@@ -28,6 +29,9 @@ class OverlayAttachActivity : androidx.activity.ComponentActivity() {
         super.onCreate(saved)
         mode = intent.getStringExtra("mode") ?: MODE_SCREENSHOT
         bot = MobileOverlayService.preferredBot(this)
+        microphone = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) listen() else refuse(VoiceInput.MESSAGE_DENIED)
+        }
         consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val next = ScreenshotPlan.afterConsent(result.resultCode, result.data != null)
             state = next
@@ -54,6 +58,15 @@ class OverlayAttachActivity : androidx.activity.ComponentActivity() {
             refuse("Open a bot once, then the floating bot can send a picture")
             return
         }
+        if (mode == MODE_VOICE) {
+            // The microphone is asked for once, and only because the owner pressed the button.
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                microphone.launch(android.Manifest.permission.RECORD_AUDIO)
+            } else {
+                listen()
+            }
+            return
+        }
         if (mode == MODE_IMAGE) {
             picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } else {
@@ -63,6 +76,67 @@ class OverlayAttachActivity : androidx.activity.ComponentActivity() {
             } catch (error: Exception) {
                 refuse("This phone does not allow screenshots")
             }
+        }
+    }
+
+    /** One spoken message: the words go to the bot, and its answer is read aloud. */
+    private fun listen() {
+        if (!VoiceInput.available(this)) {
+            refuse(VoiceInput.MESSAGE_UNAVAILABLE)
+            return
+        }
+        VoiceInput.listen(this, VoicePlan.recognizerLanguage(java.util.Locale.getDefault().language)) { text, error ->
+            if (text == null) refuse(error ?: VoiceInput.MESSAGE_NOT_HEARD) else sendVoice(text)
+        }
+    }
+
+    private fun sendVoice(text: String) {
+        val token = try {
+            JSONTokener(Io.text(File(filesDir, "state/token.json"))).nextValue() as String
+        } catch (error: Exception) {
+            ""
+        }
+        if (token.isEmpty()) {
+            refuse("The app is still starting. Try again in a moment")
+            return
+        }
+        val api = AgentApi(token)
+        Thread({
+            try {
+                val before = lastAnswer(api)
+                api.request("POST", "/bots/$bot/messages", JSONObject().put("text", text))
+                // The answer is spoken as soon as it arrives, and this window closes after it.
+                val deadline = System.currentTimeMillis() + 90000
+                while (System.currentTimeMillis() < deadline) {
+                    Thread.sleep(700)
+                    val answer = lastAnswer(api)
+                    if (answer.isNotEmpty() && answer != before) {
+                        runOnUiThread {
+                            VoiceSpeaker.speak(this, answer)
+                            finish()
+                        }
+                        return@Thread
+                    }
+                }
+                runOnUiThread { finish() }
+            } catch (error: Exception) {
+                runOnUiThread { refuse("Couldn't send: ${error.message}") }
+            }
+        }).start()
+    }
+
+    /** The last words of the bot, so a new answer can be told apart from the old one. */
+    private fun lastAnswer(api: AgentApi): String {
+        return try {
+            val state = api.get("/bots/$bot") as JSONObject
+            val messages = state.optJSONArray("messages") ?: return ""
+            for (index in messages.length() - 1 downTo 0) {
+                val message = messages.optJSONObject(index) ?: continue
+                if (message.optString("role") == "assistant") return message.optString("text")
+            }
+            ""
+        } catch (error: Exception) {
+            ""
         }
     }
 
@@ -120,5 +194,6 @@ class OverlayAttachActivity : androidx.activity.ComponentActivity() {
     companion object {
         const val MODE_SCREENSHOT = "screenshot"
         const val MODE_IMAGE = "image"
+        const val MODE_VOICE = "voice"
     }
 }

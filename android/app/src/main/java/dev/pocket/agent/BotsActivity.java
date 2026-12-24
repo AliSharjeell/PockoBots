@@ -27,6 +27,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private LinearLayout attachmentStrip;private androidx.activity.result.ActivityResultLauncher<String[]> filePicker;
     private androidx.activity.result.ActivityResultLauncher<Intent> assistantRole;
     private androidx.activity.result.ActivityResultLauncher<Intent> screenshot;
+    private androidx.activity.result.ActivityResultLauncher<String> micPermission;
+    /** True when the message being sent came from the microphone, so its reply is spoken. */
+    private boolean voiceTurn=false;
     /** The provider and model lists of the chat menu, kept so a tap on them shows something at once. */
     private JSONArray providerList;private JSONObject modelCatalogue;private String modelCatalogueProvider="";
     interface Result {void done(Object value)throws Exception;}
@@ -102,6 +105,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         // The owner picks any file: an image, a video, a recording, a PDF, a document, or a text file.
         filePicker=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),this::addAttachments);
         assistantRole=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{});
+        micPermission=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),granted->{
+            if(granted)startVoiceInput();else Toast.makeText(this,VoiceInput.MESSAGE_DENIED,Toast.LENGTH_LONG).show();
+        });
         screenshot=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{
             if(ScreenshotPlan.afterConsent(result.getResultCode(),result.getData()!=null)!=ScreenshotPlan.CAPTURING){Toast.makeText(this,ScreenshotPlan.MESSAGE_DENIED,Toast.LENGTH_LONG).show();return;}
             if(Build.VERSION.SDK_INT>=34)startForegroundService(new Intent(this,ScreenCaptureService.class));
@@ -118,6 +124,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         // The assistant button opens the floating bot and not this screen, which is the last resort.
         if(saved==null&&Intent.ACTION_ASSIST.equals(getIntent().getAction())&&assistantOverlay()){finish();return;}
         askForAssistantRole();
+        // One voice engine for the whole app, made once. It stays quiet until it is asked to speak.
+        VoiceSpeaker.prepare(this);
         showLoadingScreen("Starting your local bots...");}
     @Override protected void onSaveInstanceState(Bundle out){out.putString("bot",selected);out.putString("screen",screen);out.putString("homeSearch",homeSearchQuery);super.onSaveInstanceState(out);}
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(Intent.ACTION_ASSIST.equals(intent.getAction())&&assistantOverlay()){finish();return;}if(oauthReturn(intent)){selected="";screen="Marketplace";if(api!=null)showScreen("Marketplace");return;}String id=intent.getStringExtra("botId");if(id!=null&&id.matches("[0-9a-f-]{36}")){if(api==null)selected=id;else open(id);}}
@@ -128,7 +136,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         marketplaceRequest("GET","/providers",null,value->{},error->{});
     }catch(Exception e){error(e);}}
     @Override protected void onPause(){saveDraft();visible=false;foreground=false;main.removeCallbacks(poll);workspace.stop();BotBrowserInstance.flushCookies();super.onPause();}
-    @Override protected void onDestroy(){main.removeCallbacksAndMessages(null);workspace.stop();io.shutdownNow();inputs.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){VoiceInput.release();VoiceSpeaker.stop();main.removeCallbacksAndMessages(null);workspace.stop();io.shutdownNow();inputs.shutdownNow();super.onDestroy();}
     private void saveDraft(){if(composer!=null)getSharedPreferences("bot-chats",0).edit().putString("draft-"+selected,composer.getText().toString()).apply();}
     private void refresh(boolean rebuild){if(!visible||api==null)return;if(polling){main.postDelayed(()->refresh(rebuild),100);return;}polling=true;String id=selected;io.execute(()->{try{JSONObject next=api.get("/state"),nextDetail=id.isEmpty()?null:api.get("/bots/"+id);main.post(()->{polling=false;if(!visible||!id.equals(selected))return;state=next;detail=nextDetail;if(!next.optBoolean("botEngineEnabled"))request("PUT","/bots/engine",json("enabled",true),v->{});String changed=(id.isEmpty()?next.optJSONArray("bots"):nextDetail).toString()+next.optJSONArray("groups");if(rebuild||body==null){shell();signature="";}if(!signature.equals(changed)){signature=changed;if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}main.postDelayed(poll,1000);});}catch(Exception e){main.post(()->{polling=false;if(visible){main.postDelayed(poll,2000);if(rebuild)error(e);}});}});}
     private void toggleFloatingBot(){
@@ -175,6 +183,44 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             setup.edit().putBoolean("asked-assistant",true).apply();
             assistantRole.launch(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT));
         }catch(Exception error){setup.edit().putBoolean("asked-assistant",true).apply();}
+    }
+    /** The microphone button: asks for the microphone once, then listens for one message. */
+    void askVoiceInput(){
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED){startVoiceInput();return;}
+        if(micPermission!=null)micPermission.launch(android.Manifest.permission.RECORD_AUDIO);
+    }
+    private void startVoiceInput(){
+        if(!VoiceInput.available(this)){Toast.makeText(this,VoiceInput.MESSAGE_UNAVAILABLE,Toast.LENGTH_LONG).show();return;}
+        Toast.makeText(this,"Listening\u2026",Toast.LENGTH_SHORT).show();
+        VoiceInput.listen(this,VoicePlan.recognizerLanguage(java.util.Locale.getDefault().getLanguage()),(text,error)->{
+            if(text==null){Toast.makeText(this,error==null?VoiceInput.MESSAGE_NOT_HEARD:error,Toast.LENGTH_LONG).show();return;}
+            if(composer==null)return;
+            composer.setText(text);composer.setSelection(text.length());
+            // The owner still presses send; the reply to this turn is spoken.
+            voiceTurn=true;
+        });
+    }
+    /** The Voice section of Settings: language, rate and mute. */
+    void askVoiceSettings(){
+        android.content.SharedPreferences prefs=getSharedPreferences(VoiceSpeaker.PREFS,0);
+        LinearLayout form=column();form.setPadding(dp(16),dp(8),dp(16),0);
+        CheckBox mute=new CheckBox(this);mute.setText("Mute the voice");mute.setTextColor(AgentStyle.TEXT);mute.setChecked(prefs.getBoolean(VoiceSpeaker.KEY_MUTE,false));form.addView(mute);
+        TextView languageLabel=text("Language",13);form.addView(languageLabel);
+        String[] codes={VoicePlan.AUTOMATIC,VoicePlan.ARABIC,VoicePlan.ENGLISH,VoicePlan.FRENCH};
+        String[] names={"Automatic (follow the text)","Arabic","English","French"};
+        String current=prefs.getString(VoiceSpeaker.KEY_LANGUAGE,VoicePlan.AUTOMATIC);
+        android.widget.RadioGroup group=new android.widget.RadioGroup(this);
+        for(int i=0;i<codes.length;i++){android.widget.RadioButton choice=new android.widget.RadioButton(this);choice.setId(i+1);choice.setText(names[i]);choice.setTextColor(AgentStyle.TEXT);choice.setChecked(codes[i].equals(current));group.addView(choice);}
+        form.addView(group);
+        EditText rate=field(form,"Speech rate (0.5 to 2.0)",String.format(java.util.Locale.US,"%.1f",prefs.getFloat(VoiceSpeaker.KEY_RATE,1f)),false);
+        TextView hint=muted("The voice uses the phone's own offline voices. A missing voice is named when it is needed.",12);hint.setPadding(dp(2),0,dp(2),dp(6));form.addView(hint);
+        new AlertDialog.Builder(this).setTitle("Voice").setView(form).setPositiveButton("Save",(dialog,which)->{
+            float value=1f;try{value=Float.parseFloat(rate.getText().toString().trim());}catch(Exception ignored){}
+            int chosen=group.getCheckedRadioButtonId();
+            String code=chosen>=1&&chosen<=codes.length?codes[chosen-1]:VoicePlan.AUTOMATIC;
+            prefs.edit().putBoolean(VoiceSpeaker.KEY_MUTE,mute.isChecked()).putString(VoiceSpeaker.KEY_LANGUAGE,code).putFloat(VoiceSpeaker.KEY_RATE,VoicePlan.speechRate(value)).apply();
+            Toast.makeText(this,"Voice settings saved",Toast.LENGTH_SHORT).show();
+        }).setNegativeButton("Cancel",null).show();
     }
     /** Asks the owner to allow one picture of the screen, then attaches it to the next message. */
     void takeScreenshot(){
@@ -363,6 +409,10 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         AgentIcon shot=new AgentIcon(this,"camera","Take a screenshot",this::takeScreenshot);
         LinearLayout.LayoutParams shotParams=new LinearLayout.LayoutParams(dp(42),dp(42));shotParams.leftMargin=dp(6);
         bottomRow.addView(GlassControls.wrap(shot,22f,false),shotParams);
+        // One spoken message: the words go into the input, and the reply is read aloud.
+        AgentIcon mic=new AgentIcon(this,"mic","Speak your message",this::askVoiceInput);
+        LinearLayout.LayoutParams micParams=new LinearLayout.LayoutParams(dp(42),dp(42));micParams.leftMargin=dp(6);
+        bottomRow.addView(GlassControls.wrap(mic,22f,false),micParams);
 
         View space1=new View(this);
         bottomRow.addView(space1,new LinearLayout.LayoutParams(dp(8),dp(1)));
@@ -611,6 +661,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private void bubble(String value,boolean user,boolean isFirst,boolean isLast){bubble(value,user,isFirst,isLast,System.currentTimeMillis());}
     private void bubble(String value,boolean user,boolean isFirst,boolean isLast,long time){bubble(value,user,isFirst,isLast,time,null);}
     private void bubble(String value,boolean user,boolean isFirst,boolean isLast,long time,JSONArray attachments){
+        // A turn the owner sent by voice gets its answer spoken, once.
+        if(!user&&voiceTurn&&value!=null&&!value.trim().isEmpty()){voiceTurn=false;VoiceSpeaker.speak(this,value);}
         String botName=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("name"):"";
         String botAvatar=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("avatar",""):"";
         String botAccent=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("accent","#007AFF"):"#007AFF";
