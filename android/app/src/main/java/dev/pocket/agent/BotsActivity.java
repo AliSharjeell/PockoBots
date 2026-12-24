@@ -1197,7 +1197,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         }
 
         // The model this bot runs on, and the owner's own instructions for it.
-        final String[] chosenModel={bot.optString("model","")};
+        final String[] chosenModel={bot==null?"":bot.optString("model","")};
         TextView modelRow=text("Model: "+(chosenModel[0].isEmpty()?"Default":chosenModel[0]),14);
         modelRow.setPadding(dp(10),dp(10),dp(10),dp(10));form.addView(modelRow);
         modelRow.setOnClickListener(v->pickModel(picked->{chosenModel[0]=picked;modelRow.setText("Model: "+(picked.isEmpty()?"Default":picked));}));
