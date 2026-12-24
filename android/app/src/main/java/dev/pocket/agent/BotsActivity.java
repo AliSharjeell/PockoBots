@@ -30,6 +30,10 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private androidx.activity.result.ActivityResultLauncher<String> micPermission;
     /** True when the message being sent came from the microphone, so its reply is spoken. */
     private boolean voiceTurn=false;
+    private androidx.activity.result.ActivityResultLauncher<String[]> memoryImport;
+    private androidx.activity.result.ActivityResultLauncher<String> memoryExport;
+    private String memoryTarget="shared",memoryExportText="";
+    private EditText privateMemoryField,sharedMemoryField;
     /** The provider and model lists of the chat menu, kept so a tap on them shows something at once. */
     private JSONArray providerList;private JSONObject modelCatalogue;private String modelCatalogueProvider="";
     interface Result {void done(Object value)throws Exception;}
@@ -108,6 +112,34 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         micPermission=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),granted->{
             if(granted)startVoiceInput();else Toast.makeText(this,VoiceInput.MESSAGE_DENIED,Toast.LENGTH_LONG).show();
         });
+        memoryImport=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),uri->{
+            if(uri==null)return;
+            try{
+                String incoming;
+                try(java.io.InputStream stream=getContentResolver().openInputStream(uri)){
+                    incoming=stream==null?"":new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+                }
+                EditText field=memoryField();
+                if(field==null){Toast.makeText(this,"Open a bot first",Toast.LENGTH_SHORT).show();return;}
+                String existing=field.getText().toString().trim(),extra=incoming.trim();
+                if(extra.isEmpty()){Toast.makeText(this,"That file is empty",Toast.LENGTH_SHORT).show();return;}
+                // An import adds to what is there; it never replaces it.
+                int added=existing.contains(extra)?0:extra.length();
+                if(added>0)field.setText(existing.isEmpty()?extra:existing+"\n\n"+extra);
+                saveMemory(false);
+                Toast.makeText(this,added==0?"That file is already in this memory":"Added "+added+" characters",Toast.LENGTH_SHORT).show();
+            }catch(Exception error){Toast.makeText(this,"Couldn't read that file: "+error.getMessage(),Toast.LENGTH_LONG).show();}
+        });
+        memoryExport=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/markdown"),uri->{
+            if(uri==null)return;
+            try{
+                try(java.io.OutputStream stream=getContentResolver().openOutputStream(uri)){
+                    if(stream==null)throw new java.io.IOException("no stream");
+                    stream.write(memoryExportText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                Toast.makeText(this,"Memory written to the file",Toast.LENGTH_SHORT).show();
+            }catch(Exception error){Toast.makeText(this,"Couldn't write that file: "+error.getMessage(),Toast.LENGTH_LONG).show();}
+        });
         screenshot=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{
             if(ScreenshotPlan.afterConsent(result.getResultCode(),result.getData()!=null)!=ScreenshotPlan.CAPTURING){Toast.makeText(this,ScreenshotPlan.MESSAGE_DENIED,Toast.LENGTH_LONG).show();return;}
             if(Build.VERSION.SDK_INT>=34)startForegroundService(new Intent(this,ScreenCaptureService.class));
@@ -184,6 +216,53 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             assistantRole.launch(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT));
         }catch(Exception error){setup.edit().putBoolean("asked-assistant",true).apply();}
     }
+    /** The Memory screen: this bot's own notes, and the memory all bots share. */
+    void memoryPage(LinearLayout content){
+        content.setPadding(dp(4),dp(6),dp(4),dp(16));
+        JSONObject bot=detail==null?null:detail.optJSONObject("bot");
+        content.addView(text("Your bot's memory",15));
+        privateMemoryField=memoryEditor(content,bot==null?"":bot.optString("memory",""),"private");
+        content.addView(text("Shared memory",15));
+        boolean isolated=bot!=null&&bot.optBoolean("isolatedMemory",false);
+        if(isolated){
+            sharedMemoryField=null;
+            content.addView(muted("Shared memory is off for this bot. Turn it on in the bot's edit screen.",12));
+        }else{
+            sharedMemoryField=memoryEditor(content,state==null?"":state.optString("sharedMemory",""),"shared");
+        }
+    }
+    private EditText memoryEditor(LinearLayout content,String value,String target){
+        EditText editor=new EditText(this);
+        editor.setText(value);editor.setMinLines(3);editor.setMaxLines(10);editor.setGravity(Gravity.TOP);editor.setTextSize(13);
+        editor.setHint(target.equals("shared")?"What every bot should remember":"What this bot should remember");
+        editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        content.addView(editor,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout actions=row();
+        actions.addView(memoryButton("Save",()->{if(target.equals(memoryTarget))memoryTarget=target;memoryTarget=target;saveMemory(true);}));
+        actions.addView(memoryButton("Clear",()->{new AlertDialog.Builder(this).setTitle("Clear this memory?").setPositiveButton("Clear",(dialog,which)->{editor.setText("");memoryTarget=target;saveMemory(false);}).setNegativeButton("Cancel",null).show();}));
+        actions.addView(memoryButton("Import",()->{memoryTarget=target;memoryImport.launch(new String[]{"text/plain","text/markdown","text/*"});}));
+        actions.addView(memoryButton("Export",()->{memoryTarget=target;memoryExportText=editor.getText().toString();memoryExport.launch("pocko-memory.md");}));
+        content.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        return editor;
+    }
+    private TextView memoryButton(String label,Runnable action){
+        TextView button=text(label,13);button.setPadding(dp(12),dp(8),dp(12),dp(8));
+        button.setTypeface(AgentStyle.font(this),Typeface.BOLD);button.setTextColor(AgentStyle.BLUE);
+        button.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,14,false));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(dp(0),-2,1f);params.rightMargin=dp(6);button.setLayoutParams(params);
+        button.setOnClickListener(v->action.run());return button;
+    }
+    private EditText memoryField(){return memoryTarget.equals("shared")?sharedMemoryField:privateMemoryField;}
+    private void saveMemory(boolean tell){
+        EditText field=memoryField();if(field==null){Toast.makeText(this,"Open a bot first",Toast.LENGTH_SHORT).show();return;}
+        String text=field.getText().toString();
+        if(memoryTarget.equals("shared")){
+            request("PUT","/memory/shared",json("text",text),saved->{state.put("sharedMemory",((JSONObject)saved).optString("text"));if(tell)Toast.makeText(this,"Shared memory saved",Toast.LENGTH_SHORT).show();});
+        }else{
+            if(selected.isEmpty()){Toast.makeText(this,"Open a bot to change its own memory",Toast.LENGTH_SHORT).show();return;}
+            request("PUT","/bots/"+selected+"/memory",json("text",text),saved->{refresh(false);if(tell)Toast.makeText(this,"Bot memory saved",Toast.LENGTH_SHORT).show();});
+        }
+    }
     /** The microphone button: asks for the microphone once, then listens for one message. */
     void askVoiceInput(){
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED){startVoiceInput();return;}
@@ -247,6 +326,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         LinearLayout menu=column();menu.setPadding(dp(10),dp(10),dp(10),dp(10));
         View glass=GlassControls.wrap(menu,22f,false);menu.setLayoutParams(new FrameLayout.LayoutParams(-1,-2));GlassControls.bindPopup(glass,this);
         PopupWindow popup=new PopupWindow(glass,dp(280),-2,true);popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));popup.setOutsideTouchable(true);popup.setElevation(dp(8));
+        TextView memory=text("Memory",14);memory.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(memory);memory.setOnClickListener(v->{popup.dismiss();showScreen("Memory");});
         TextView floating=text(MobileOverlayService.pinnedFor(selected)?"Dismiss floating bot":"Floating bot",14);floating.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(floating);floating.setOnClickListener(v->{popup.dismiss();toggleFloatingBot();});
         View divider=new View(this);divider.setBackgroundColor(AgentStyle.BORDER);menu.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
         JSONObject settings=state.optJSONObject("settings");String currentProvider=settings==null?"byok":settings.optString("executionProvider","byok"),currentModel=settings==null?"default":settings.optString("providerModel","default");
@@ -318,7 +398,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     void showSettingsPage(String name){showScreen(name);}
     void completeSetup(){getSharedPreferences("bot-setup",0).edit().putBoolean("seen-v2",true).apply();open("");}
     void showAdvancedConnections(){connections();}
-    private boolean settingsChild(){return Arrays.asList("BYOK","Subscriptions","Permissions","Connections","Servers","Webhooks","Connect").contains(screen);}
+    private boolean settingsChild(){return Arrays.asList("BYOK","Subscriptions","Permissions","Connections","Servers","Webhooks","Connect","Memory").contains(screen);}
     private void toggleAppearance(){saveDraft();getSharedPreferences("appearance",0).edit().putString("theme",AgentStyle.dark?"light":"dark").apply();AgentStyle.applyTheme(this);setTheme(AgentStyle.dark?R.style.AppTheme:R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);pendingMotion=0;animatePage=true;shell();if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}
 
     void showScreen(String next){pendingMotion=0;animatePage=!(next.equals("Chat")&&selected.isEmpty());if(page!=null){View current=root==null?page:root;getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(current.getWindowToken(),0);current.clearFocus();}saveDraft();screen=next;signature="";shell();if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}
@@ -1001,6 +1081,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         role.setMinLines(3);
         role.setGravity(Gravity.TOP);
         role.setHint("What should this bot help you with?");
+        // Shared memory: on by default, so every bot knows what the others were told.
+        CheckBox sharedMemorySwitch=new CheckBox(this);sharedMemorySwitch.setText("Shared memory");sharedMemorySwitch.setTextColor(AgentStyle.TEXT);sharedMemorySwitch.setChecked(!bot.optBoolean("isolatedMemory",false));form.addView(sharedMemorySwitch);
+        TextView sharedHint=muted("He remembers what all your bots know. Turn it off to keep his memory private to this bot. / يتذكّر ما تعرفه كل بوتاتك. أطفئه ليبقى تذكّره خاصّا بهذا البوت.",12);sharedHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(sharedHint);
 
         if(create){
             form.addView(text("Start from a template",13));
@@ -1034,6 +1117,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                      "kind","unified",
                      "allowShell",create||bot.optBoolean("allowShell",true),
                      "allowUrgent",create||bot.optBoolean("allowUrgent",true),
+                     "isolatedMemory",!sharedMemorySwitch.isChecked(),
                      "dailyLimit",create?0:bot.optInt("dailyLimit",0)),
                 result->{
                     if(dialogRef[0]!=null)try{dialogRef[0].dismiss();}catch(Exception ignored){}

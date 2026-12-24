@@ -23,7 +23,7 @@ final class BotWorkspace {
     private TextView text(String s,int n){return app.text(s,n);}
     private Button button(LinearLayout p,String s,Runnable click){return app.button(p,s,click,false);}
     private LinearLayout scrolling(){ScrollView scroll=new ScrollView(app);scroll.setClipToPadding(false);if(scope().equals("root"))scroll.setPadding(0,0,0,dp(96));LinearLayout content=column();content.setPadding(dp(4),dp(12),dp(4),dp(16));scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,-1));return content;}
-    void show(LinearLayout parent,String tab,String id){stop();body=parent;body.removeAllViews();if(!project.equals(id)){directory=".";}project=id;screen=tab;if(tab.equals("Browser"))browser();else if(tab.equals("Terminal"))terminal();else if(tab.equals("Files"))files();else if(tab.equals("Settings"))settingsHome();else if(tab.equals("BYOK"))settings();else if(tab.equals("Subscriptions"))subscriptions();else if(tab.equals("Connections"))connectionsPage();else if(tab.equals("Permissions"))app.permissionSettings(scrolling());else if(tab.equals("Servers"))servers();else if(tab.equals("Webhooks"))webhooksPage();else if(tab.equals("Connect"))connectPage();}
+    void show(LinearLayout parent,String tab,String id){stop();body=parent;body.removeAllViews();if(!project.equals(id)){directory=".";}project=id;screen=tab;if(tab.equals("Browser"))browser();else if(tab.equals("Terminal"))terminal();else if(tab.equals("Files"))files();else if(tab.equals("Settings"))settingsHome();else if(tab.equals("BYOK"))settings();else if(tab.equals("Subscriptions"))subscriptions();else if(tab.equals("Connections"))connectionsPage();else if(tab.equals("Permissions"))app.permissionSettings(scrolling());else if(tab.equals("Memory"))app.memoryPage(scrolling());else if(tab.equals("Servers"))servers();else if(tab.equals("Webhooks"))webhooksPage();else if(tab.equals("Connect"))connectPage();}
     private void browser(){
         body.removeAllViews();
         String botId = project.isEmpty() ? app.getSelectedBotId() : project;
@@ -115,6 +115,8 @@ final class BotWorkspace {
         LinearLayout content=scrolling();
         // The owner is called sir in English and سيدي in Arabic, or by the name written here.
         settingsRow(content,"he calls you: سيدي / sir","Set the name he uses for you",app::askOwnerName,R.drawable.lucide_volume_2);
+        // The bot's own notes, and the memory every bot shares.
+        settingsRow(content,"Memory","Your bot's notes and the shared memory",()->app.showSettingsPage("Memory"),R.drawable.lucide_layers);
         // Language, rate and mute for the voice that reads a reply aloud.
         settingsRow(content,"Voice","Language, voice, speech rate and mute",app::askVoiceSettings,R.drawable.lucide_volume_2);
         settingsRow(content,"Bring your own subscription","Install and sign in to a vendor CLI",()->app.showSettingsPage("Subscriptions"),R.drawable.lucide_store);
