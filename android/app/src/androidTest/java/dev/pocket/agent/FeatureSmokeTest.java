@@ -163,6 +163,29 @@ public class FeatureSmokeTest {
         }
     }
 
+    /** Tapping "New bot" opens the create editor; it must not close the app. */
+    @Test public void newBotEditorOpensForACreate() throws Exception {
+        Throwable[] failure = {null};
+        instrumentation.runOnMainSync(() -> {
+            try {
+                java.lang.reflect.Method edit = BotsActivity.class.getDeclaredMethod("editBot", JSONObject.class);
+                edit.setAccessible(true);
+                edit.invoke(activity, new Object[]{null});
+            } catch (java.lang.reflect.InvocationTargetException error) {
+                failure[0] = error.getCause() == null ? error : error.getCause();
+            } catch (Throwable error) {
+                failure[0] = error;
+            }
+        });
+        if (failure[0] != null) {
+            java.io.StringWriter trace = new java.io.StringWriter();
+            failure[0].printStackTrace(new java.io.PrintWriter(trace));
+            fail("New bot crashed: " + trace);
+        }
+        instrumentation.waitForIdleSync();
+        assertFalse("The app closed when New bot was tapped", activity.isFinishing());
+    }
+
     /** The chat header shows the context counter. */
     @Test public void chatHeaderShowsTheContextCounter() throws Exception {
         String name = "Counter bot " + System.currentTimeMillis();

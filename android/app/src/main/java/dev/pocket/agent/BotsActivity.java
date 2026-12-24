@@ -1210,7 +1210,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         custom.setSingleLine(false);custom.setMinLines(2);custom.setGravity(Gravity.TOP);
         TextView customHint=muted("Added after the built-in instructions, before memory. / تُضاف بعد التعليمات الأساسية وقبل الذاكرة.",12);customHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(customHint);
         // Shared memory: on by default, so every bot knows what the others were told.
-        CheckBox sharedMemorySwitch=new CheckBox(this);sharedMemorySwitch.setText("Shared memory");sharedMemorySwitch.setTextColor(AgentStyle.TEXT);sharedMemorySwitch.setChecked(!bot.optBoolean("isolatedMemory",false));form.addView(sharedMemorySwitch);
+        CheckBox sharedMemorySwitch=new CheckBox(this);sharedMemorySwitch.setText("Shared memory");sharedMemorySwitch.setTextColor(AgentStyle.TEXT);sharedMemorySwitch.setChecked(!(bot!=null&&bot.optBoolean("isolatedMemory",false)));form.addView(sharedMemorySwitch);
         TextView sharedHint=muted("He remembers what all your bots know. Turn it off to keep his memory private to this bot. / يتذكّر ما تعرفه كل بوتاتك. أطفئه ليبقى تذكّره خاصّا بهذا البوت.",12);sharedHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(sharedHint);
 
         if(create){

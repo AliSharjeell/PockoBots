@@ -163,7 +163,15 @@ jobs:
           arch: x86_64
           disable-animations: true
           working-directory: android
-          script: gradle --no-daemon :app:connectedDebugAndroidTest --info
+          script: |
+            set +e
+            gradle --no-daemon :app:connectedDebugAndroidTest --info
+            code=$?
+            if [ $code -ne 0 ]; then
+              adb logcat -b crash -d || true
+              adb logcat -d | grep -i -A 40 'FATAL EXCEPTION' || true
+            fi
+            exit $code
       - uses: actions/upload-artifact@v4
         if: always()
         with:
