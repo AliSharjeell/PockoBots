@@ -103,6 +103,8 @@ dependencies {
     implementation 'com.google.zxing:core:3.5.3'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    // The rules of a screenshot are checked on the computer, without a phone.
+    testImplementation 'junit:junit:4.13.2'
 }
 
 tasks.register('buildProotLoader', Exec) {

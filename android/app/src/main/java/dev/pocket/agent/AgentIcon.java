@@ -37,6 +37,8 @@ final class AgentIcon extends View {
             case "down":resource=R.drawable.lucide_chevron_down;break;
             case "stop":resource=R.drawable.lucide_square;break;
             case "close":resource=R.drawable.lucide_x;break;
+            case "camera":resource=R.drawable.lucide_camera;break;
+            case "image":resource=R.drawable.lucide_image;break;
             default:resource=R.drawable.lucide_settings_2;
         }
         icon=getContext().getDrawable(resource).mutate();invalidate();
