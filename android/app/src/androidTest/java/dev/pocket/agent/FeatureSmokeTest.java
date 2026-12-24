@@ -145,7 +145,6 @@ public class FeatureSmokeTest {
     /** The bot editor shows the model picker and the custom instructions field, and saves both. */
     @Test public void botEditorSavesModelAndInstructions() throws Exception {
         String name = "Smoke bot " + System.currentTimeMillis();
-        api.request("PUT", "/settings", object("provider", "openai", "api", "openai-completions", "baseUrl", "http://127.0.0.1:9", "model", "smoke-model", "apiKey", "smoke-key"));
         JSONObject bot = (JSONObject) api.request("POST", "/bots", object("name", name, "role", "Answer briefly."));
         try {
             JSONObject saved = (JSONObject) api.request("PUT", "/bots/" + bot.getString("id"), object("model", "smoke-model", "systemPrompt", "Be short and calm."));
@@ -160,9 +159,6 @@ public class FeatureSmokeTest {
             instrumentation.runOnMainSync(() -> collectEdits(activity.getWindow().getDecorView(), fields));
             assertFalse("The bot editor has no text fields", fields.isEmpty());
         } finally {
-            JSONObject settings = api.get("/state").getJSONObject("settings");
-            settings.put("clearKey", true);
-            api.request("PUT", "/settings", settings);
             api.request("DELETE", "/bots/" + bot.getString("id"), null);
         }
     }
@@ -172,6 +168,7 @@ public class FeatureSmokeTest {
         String name = "Counter bot " + System.currentTimeMillis();
         JSONObject bot = (JSONObject) api.request("POST", "/bots", object("name", name, "role", "Answer briefly."));
         try {
+            api.request("PUT", "/bots/engine", object("enabled", false));
             api.request("POST", "/bots/" + bot.getString("id") + "/messages", object("text", "Say one word."));
             activity = instrumentation.startActivitySync(new Intent(context, BotsActivity.class).putExtra("botId", bot.getString("id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             assertNotNull("The chat header has no context counter", await(15000, " / "));
@@ -185,6 +182,7 @@ public class FeatureSmokeTest {
         String name = "Long press bot " + System.currentTimeMillis();
         JSONObject bot = (JSONObject) api.request("POST", "/bots", object("name", name, "role", "Answer briefly."));
         try {
+            api.request("PUT", "/bots/engine", object("enabled", false));
             api.request("POST", "/bots/" + bot.getString("id") + "/messages", object("text", "Press this message."));
             activity = instrumentation.startActivitySync(new Intent(context, BotsActivity.class).putExtra("botId", bot.getString("id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             View message = await(15000, "Press this message.");
