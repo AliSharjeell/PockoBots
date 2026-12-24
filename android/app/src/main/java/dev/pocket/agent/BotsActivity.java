@@ -216,6 +216,27 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             assistantRole.launch(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT));
         }catch(Exception error){setup.edit().putBoolean("asked-assistant",true).apply();}
     }
+    /** The models the providers already know, plus the app's default. */
+    private interface ModelPicked{void pick(String model);}
+    private void pickModel(ModelPicked done){
+        marketplaceRequest("GET","/providers",null,value->{
+            java.util.ArrayList<String> ids=new java.util.ArrayList<>(),names=new java.util.ArrayList<>();
+            ids.add("");names.add("Default (the app's model)");
+            if(value instanceof JSONArray){
+                JSONArray list=(JSONArray)value;
+                for(int i=0;i<list.length();i++){
+                    JSONObject provider=list.optJSONObject(i);if(provider==null)continue;
+                    JSONArray models=provider.optJSONArray("models");if(models==null)continue;
+                    for(int j=0;j<models.length();j++){
+                        JSONObject model=models.optJSONObject(j);if(model==null)continue;
+                        String id=model.optString("id");if(id.isEmpty())continue;
+                        ids.add(id);names.add(provider.optString("name","Provider")+" \u00b7 "+model.optString("name",id));
+                    }
+                }
+            }
+            new AlertDialog.Builder(this).setTitle("Model").setItems(names.toArray(new String[0]),(dialog,which)->done.pick(ids.get(which))).show();
+        },error->Toast.makeText(this,"Couldn't list the models",Toast.LENGTH_SHORT).show());
+    }
     /** The Memory screen: this bot's own notes, and the memory all bots share. */
     void memoryPage(LinearLayout content){
         content.setPadding(dp(4),dp(6),dp(4),dp(16));
@@ -326,6 +347,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         LinearLayout menu=column();menu.setPadding(dp(10),dp(10),dp(10),dp(10));
         View glass=GlassControls.wrap(menu,22f,false);menu.setLayoutParams(new FrameLayout.LayoutParams(-1,-2));GlassControls.bindPopup(glass,this);
         PopupWindow popup=new PopupWindow(glass,dp(280),-2,true);popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));popup.setOutsideTouchable(true);popup.setElevation(dp(8));
+        TextView summarise=text("Summarize now",14);summarise.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(summarise);
+        summarise.setOnClickListener(v->{popup.dismiss();requestQuiet("POST","/bots/"+botId+"/summarize",null,value->{refresh(false);Toast.makeText(this,"The conversation is summarized",Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't summarize this conversation",Toast.LENGTH_LONG).show(),true);});
         TextView memory=text("Memory",14);memory.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(memory);memory.setOnClickListener(v->{popup.dismiss();showScreen("Memory");});
         TextView floating=text(MobileOverlayService.pinnedFor(selected)?"Dismiss floating bot":"Floating bot",14);floating.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(floating);floating.setOnClickListener(v->{popup.dismiss();toggleFloatingBot();});
         View divider=new View(this);divider.setBackgroundColor(AgentStyle.BORDER);menu.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
@@ -422,7 +445,13 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             identity.addView(avatar,new LinearLayout.LayoutParams(dp(28),dp(28)));
             TextView name=text(bot.optString("name"),17);name.setTextColor(AgentStyle.TEXT);name.setTypeface(AgentStyle.font(this),Typeface.BOLD);
             name.setSingleLine(true);name.setMaxWidth(Math.max(dp(60),getResources().getDisplayMetrics().widthPixels-dp(180)));name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            identity.addView(name);header.addView(GlassControls.wrap(identity,24f,false),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+            identity.addView(name);
+            // The model this bot uses and how full its conversation is.
+            JSONObject context=detail.optJSONObject("context");
+            String model=bot.optString("model","");
+            TextView meta=text((model.isEmpty()?"Default":model)+(context==null?"":"  "+context.optString("label")),11);
+            meta.setTextColor(AgentStyle.MUTED);identity.addView(meta);
+            header.addView(GlassControls.wrap(identity,24f,false),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
             AgentIcon menu=new AgentIcon(this,"chatmenu","Bot options",()->{});menu.setOnClickListener(this::chatOptions);
             header.addView(GlassControls.wrap(menu,28f,false),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.END|Gravity.CENTER_VERTICAL));
         }else{
@@ -1076,11 +1105,19 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             expRow.addView(chip,lp);
         }
 
+        // The model this bot runs on, and the owner's own instructions for it.
+        final String[] chosenModel={bot.optString("model","")};
+        TextView modelRow=text("Model: "+(chosenModel[0].isEmpty()?"Default":chosenModel[0]),14);
+        modelRow.setPadding(dp(10),dp(10),dp(10),dp(10));form.addView(modelRow);
+        modelRow.setOnClickListener(v->pickModel(picked->{chosenModel[0]=picked;modelRow.setText("Model: "+(picked.isEmpty()?"Default":picked));}));
         EditText role=field(form,"Instructions",create?"":bot.optString("role"),false);
         role.setSingleLine(false);
         role.setMinLines(3);
         role.setGravity(Gravity.TOP);
         role.setHint("What should this bot help you with?");
+        EditText custom=field(form,"Custom instructions / تعليمات خاصة",create?"":bot.optString("systemPrompt",""),false);
+        custom.setSingleLine(false);custom.setMinLines(2);custom.setGravity(Gravity.TOP);
+        TextView customHint=muted("Added after the built-in instructions, before memory. / تُضاف بعد التعليمات الأساسية وقبل الذاكرة.",12);customHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(customHint);
         // Shared memory: on by default, so every bot knows what the others were told.
         CheckBox sharedMemorySwitch=new CheckBox(this);sharedMemorySwitch.setText("Shared memory");sharedMemorySwitch.setTextColor(AgentStyle.TEXT);sharedMemorySwitch.setChecked(!bot.optBoolean("isolatedMemory",false));form.addView(sharedMemorySwitch);
         TextView sharedHint=muted("He remembers what all your bots know. Turn it off to keep his memory private to this bot. / يتذكّر ما تعرفه كل بوتاتك. أطفئه ليبقى تذكّره خاصّا بهذا البوت.",12);sharedHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(sharedHint);
@@ -1118,6 +1155,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                      "allowShell",create||bot.optBoolean("allowShell",true),
                      "allowUrgent",create||bot.optBoolean("allowUrgent",true),
                      "isolatedMemory",!sharedMemorySwitch.isChecked(),
+                     "model",chosenModel[0],
+                     "systemPrompt",custom.getText().toString().trim(),
                      "dailyLimit",create?0:bot.optInt("dailyLimit",0)),
                 result->{
                     if(dialogRef[0]!=null)try{dialogRef[0].dismiss();}catch(Exception ignored){}
