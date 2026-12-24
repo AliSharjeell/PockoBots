@@ -126,6 +126,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Restore the sideload signing key
+        id: keystore
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.pocko
+          key: pocko-sideload-key-v1
+      - name: Read the signing key password
+        run: echo "POCKO_KEYSTORE_PASSWORD=$(cat ~/.pocko/storepass.txt)" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
