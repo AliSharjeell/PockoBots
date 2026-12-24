@@ -86,25 +86,48 @@ final class BotWorkspace {
     private void editFile(String path,String source){editFile(path,source,false);}
     private void editFile(String path,String source,boolean fresh){String id=filesProject();ProjectEditor.open(app,id,path,source,fresh,()->{if(screen.equals("Files"))show(body,"Files",project);});}
     private void settings(){
-        final int epoch=generation;LinearLayout content=scrolling();JSONObject saved=app.currentState().optJSONObject("settings");if(saved==null)return;content.addView(app.muted("One model connection for all your bots.",12));
+        final int epoch=generation;LinearLayout content=scrolling();JSONObject saved=app.currentState().optJSONObject("settings");if(saved==null)return;content.addView(app.muted("One model connection for all your bots. Works with OpenAI, Anthropic, or local proxies like OmniRoute & Ollama.",12));
         final int[] protocol={saved.optString("api").equals("anthropic-messages")?2:saved.optString("api").equals("openai-completions")?1:0};
         LinearLayout protocols=AgentStyle.segment(app);Button openai=button(protocols,"OpenAI Compatible",()->{}),anthropic=button(protocols,"Anthropic Compatible",()->{});
         for(Button choice:new Button[]{openai,anthropic}){choice.setTextSize(11);choice.setLayoutParams(new LinearLayout.LayoutParams(0,dp(42),1));}
-        Runnable renderProtocol=()->{AgentStyle.selected(openai,protocol[0]!=2);AgentStyle.selected(anthropic,protocol[0]==2);};
+        CheckBox responses=new CheckBox(app);responses.setText("Use OpenAI Responses API");responses.setTextColor(AgentStyle.TEXT);responses.setChecked(protocol[0]==0);
+        Runnable renderProtocol=()->{AgentStyle.selected(openai,protocol[0]!=2);AgentStyle.selected(anthropic,protocol[0]==2);responses.setChecked(protocol[0]==0);};
         openai.setOnClickListener(v->{protocol[0]=1;renderProtocol.run();});anthropic.setOnClickListener(v->{protocol[0]=2;renderProtocol.run();});renderProtocol.run();content.addView(protocols,new LinearLayout.LayoutParams(-1,dp(48)));
-        EditText base=app.field(content,"Base URL",saved.optString("baseUrl"),false),key=app.field(content,saved.optBoolean("hasKey")?"API key - saved; blank keeps it":"API key","",true),model=app.field(content,"Model name",saved.optString("model"),false);
+        EditText base=app.field(content,"Base URL",saved.optString("baseUrl"),false),key=app.field(content,saved.optBoolean("hasKey")?"API key - saved; blank keeps it":"API key (optional for localhost / OmniRoute)","",true),model=app.field(content,"Model name",saved.optString("model"),false);
+        LinearLayout quickLocal=row();content.addView(quickLocal);
+        button(quickLocal,"Local / OmniRoute",()->{
+            protocol[0]=1;renderProtocol.run();
+            base.setText("http://127.0.0.1:20128/v1");
+            if(model.getText().toString().trim().isEmpty())model.setText("auto");
+            Toast.makeText(app,"Filled OmniRoute local URL — tap Fetch models or Save",Toast.LENGTH_SHORT).show();
+        });
         // Media reaches a model only when the owner says the model can take it.
         CheckBox vision=new CheckBox(app);vision.setText("This model can see images");vision.setTextColor(AgentStyle.TEXT);vision.setChecked(saved.optBoolean("vision"));content.addView(vision);
         content.addView(app.muted("Turn this off for a text-only model. An image is then saved on the phone and named for the bot instead of being sent to the model.",11));
         if(saved.optBoolean("hasKey")){key.setHint("Loading saved key...");app.marketplaceRequest("GET","/settings/key",null,value->{if(epoch==generation&&key.getText().length()==0){key.setText(((JSONObject)value).optString("apiKey"));key.setHint("API key");}},error->{if(epoch==generation)key.setHint("Saved key; leave blank to keep or enter a replacement");});}
         CheckBox reveal=new CheckBox(app);reveal.setText("Show API key");reveal.setTextColor(AgentStyle.MUTED);content.addView(reveal);reveal.setOnCheckedChangeListener((v,on)->key.setTransformationMethod(on?null:android.text.method.PasswordTransformationMethod.getInstance()));
-        LinearLayout advanced=column();button(content,"Advanced model options",()->advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));content.addView(advanced);advanced.setVisibility(View.GONE);CheckBox responses=new CheckBox(app);responses.setText("Use OpenAI Responses API");responses.setTextColor(AgentStyle.TEXT);responses.setChecked(protocol[0]==0);advanced.addView(responses);responses.setOnCheckedChangeListener((v,on)->{protocol[0]=on?0:1;renderProtocol.run();});EditText context=app.field(advanced,"Context tokens",saved.optString("contextWindow"),false),max=app.field(advanced,"Maximum output tokens",saved.optString("maxTokens"),false);
-        java.util.function.Supplier<JSONObject> connection=()->app.json("provider",protocol[0]==2?"anthropic":"openai","api",protocol[0]==2?"anthropic-messages":protocol[0]==1?"openai-completions":"openai-responses","baseUrl",base.getText().toString().trim(),"model",model.getText().toString().trim(),"apiKey",key.getText().toString(),"contextWindow",Integer.parseInt(context.getText().toString()),"maxTokens",Integer.parseInt(max.getText().toString()),"vision",vision.isChecked());
+        LinearLayout advanced=column();button(content,"Advanced model options",()->advanced.setVisibility(advanced.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));content.addView(advanced);advanced.setVisibility(View.GONE);advanced.addView(responses);responses.setOnCheckedChangeListener((v,on)->{if(protocol[0]!=2){protocol[0]=on?0:1;AgentStyle.selected(openai,true);AgentStyle.selected(anthropic,false);}});EditText context=app.field(advanced,"Context tokens",saved.optString("contextWindow"),false),max=app.field(advanced,"Maximum output tokens",saved.optString("maxTokens"),false);
+        java.util.function.Supplier<JSONObject> connection=()->{
+            String urlText=base.getText().toString().trim();
+            String apiProto=protocol[0]==2?"anthropic-messages":protocol[0]==1?"openai-completions":(urlText.contains("api.openai.com")?"openai-responses":"openai-completions");
+            String modelText=model.getText().toString().trim();
+            return app.json("provider",protocol[0]==2?"anthropic":"openai","api",apiProto,"baseUrl",urlText,"model",modelText.isEmpty()?"auto":modelText,"apiKey",key.getText().toString(),"contextWindow",Integer.parseInt(context.getText().toString()),"maxTokens",Integer.parseInt(max.getText().toString()),"vision",vision.isChecked());
+        };
+        button(quickLocal,"Fetch models",()->{
+            try{
+                app.request("POST","/settings/models",connection.get(),v->{
+                    JSONArray list=((JSONObject)v).optJSONArray("models");
+                    if(list==null||list.length()==0){Toast.makeText(app,"No models returned from /models",Toast.LENGTH_LONG).show();return;}
+                    String[] names=new String[list.length()];for(int i=0;i<list.length();i++)names[i]=list.optString(i);
+                    new android.app.AlertDialog.Builder(app).setTitle("Choose a model").setItems(names,(d,which)->model.setText(names[which])).setNegativeButton("Cancel",null).show();
+                });
+            }catch(Exception e){app.error(e);}
+        });
         LinearLayout actions=row();content.addView(actions);app.button(actions,"Save settings",()->{try{app.request("PUT","/settings",connection.get(),v->{app.currentState().put("settings",v);Toast.makeText(app,"Model connection saved",Toast.LENGTH_SHORT).show();});}catch(Exception e){app.error(e);}},true);button(actions,"Test API",()->{try{app.request("POST","/settings/test",connection.get(),v->Toast.makeText(app,"Connected",Toast.LENGTH_SHORT).show());}catch(Exception e){app.error(e);}});
         // Making this connection the model every bot runs on is its own choice, not a side effect of saving it.
         boolean byokCurrent=saved.optString("executionProvider").equals("byok");
         LinearLayout useAs=row();content.addView(useAs);app.button(useAs,byokCurrent?"Your own key is the model":"Use your own key as the model",()->{try{JSONObject payload=connection.get();payload.put("executionProvider","byok");app.request("PUT","/settings",payload,v->{app.currentState().put("settings",v);Toast.makeText(app,"Your own key is now the model",Toast.LENGTH_SHORT).show();});}catch(Exception e){app.error(e);}},!byokCurrent);
-        content.addView(app.muted("Files and tools run on your phone. Model requests go to your selected provider.",12));
+        content.addView(app.muted("Files and tools run on your phone. Model requests go to your selected provider or local server.",12));
     }
     private void settingsRow(LinearLayout parent,String title,String subtitle,Runnable action,int icon){
         LinearLayout item=row();item.setPadding(dp(8),dp(18),dp(8),dp(18));
@@ -114,7 +137,9 @@ final class BotWorkspace {
     private void settingsHome(){
         LinearLayout content=scrolling();
         settingsRow(content,"Bring your own subscription","Install and sign in to a vendor CLI",()->app.showSettingsPage("Subscriptions"),R.drawable.lucide_store);
-        settingsRow(content,"Bring your own key","Choose your model connection",()->app.showSettingsPage("BYOK"),R.drawable.lucide_key_round);
+        settingsRow(content,"Bring your own key","Cloud APIs, OmniRoute & local models",()->app.showSettingsPage("BYOK"),R.drawable.lucide_key_round);
+        settingsRow(content,"Custom MCP & APIs","Add your own REST API or MCP server",app::openCustomConnections,R.drawable.lucide_link);
+        settingsRow(content,"Skills & / commands","Reusable slash commands for all bots",app::openSkillsSheet,R.drawable.lucide_layers);
         settingsRow(content,"Memory","Your bot's notes and the shared memory",()->app.showSettingsPage("Memory"),R.drawable.lucide_layers);
         settingsRow(content,"Voice","Language, voice, speech rate and mute",app::askVoiceSettings,R.drawable.lucide_volume_2);
         settingsRow(content,"Your name","Optional name bots use to address you",app::askOwnerName,R.drawable.lucide_settings_2);

@@ -74,6 +74,16 @@ export function ownerAddressLine(addressAs?: string): string {
   if (!name) return "";
   return `Address the owner as "${name}".`;
 }
+/** True when a Base URL targets the local device loopback (e.g. OmniRoute, Ollama, LM Studio). */
+export function isLoopbackUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export const defaults: Settings = {
   provider: "openai",
   api: "openai-responses",
@@ -125,6 +135,16 @@ export function validateSettings(input: any, previous: Settings): Settings {
     )
   )
     throw Error("Use HTTPS, or HTTP for localhost");
+  // Local and third-party OpenAI-compatible gateways (OmniRoute, Ollama, LM Studio, OpenRouter)
+  // generally implement /v1/chat/completions rather than OpenAI's /v1/responses API.
+  if (
+    s.provider === "openai" &&
+    s.api === "openai-responses" &&
+    input.api === undefined &&
+    url.hostname.toLowerCase() !== "api.openai.com"
+  ) {
+    s.api = "openai-completions";
+  }
   if (
     typeof s.model !== "string" ||
     !s.model.trim() ||
@@ -154,5 +174,5 @@ export function validateSettings(input: any, previous: Settings): Settings {
 }
 export function publicSettings(s: Settings) {
   const { apiKey, ...rest } = s;
-  return { ...rest, hasKey: !!apiKey };
+  return { ...rest, hasKey: !!apiKey, localEndpoint: isLoopbackUrl(s.baseUrl) };
 }

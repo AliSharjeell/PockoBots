@@ -9,7 +9,14 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { subscriptions } from "./providers.js";
-import type { Settings } from "./storage.js";
+import { isLoopbackUrl, type Settings } from "./storage.js";
+
+/** Returns the effective API key for pi-ai: uses a placeholder for keyless local servers (OmniRoute/Ollama). */
+export function effectiveApiKey(settings: Settings): string | undefined {
+  if (settings.apiKey) return settings.apiKey;
+  return isLoopbackUrl(settings.baseUrl) ? "local" : undefined;
+}
+
 export function connection(settings: Settings, vision = false) {
   const minimax=/^MiniMax-M3/i.test(settings.model);
   const model: Model<Api> = {
@@ -35,7 +42,7 @@ export function connection(settings: Settings, vision = false) {
         apiKey: {
           name: "BYOK",
           resolve: async () => ({
-            auth: { apiKey: settings.apiKey || undefined },
+            auth: { apiKey: effectiveApiKey(settings) },
           }),
         },
       },
@@ -81,4 +88,22 @@ export async function testConnection(settings: Settings) {
       .map((c) => c.text)
       .join(""),
   };
+}
+
+/** Fetches live model IDs from an OpenAI-compatible /models endpoint (e.g. OmniRoute, Ollama, LM Studio). */
+export async function fetchProviderModels(settings: Settings): Promise<string[]> {
+  const base = settings.baseUrl.replace(/\/$/, "");
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (settings.apiKey) {
+    if (settings.provider === "anthropic") headers["x-api-key"] = settings.apiKey;
+    else headers.Authorization = `Bearer ${settings.apiKey}`;
+  }
+  const response = await fetch(`${base}/models`, { headers, signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw Error(`Could not fetch models from ${new URL(base).host} (HTTP ${response.status})`);
+  const body: any = await response.json().catch(() => ({}));
+  const list = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
+  const ids: string[] = list
+    .map((item: any) => (typeof item === "string" ? item : String(item?.id || item?.name || "")).trim())
+    .filter(Boolean);
+  return [...new Set(ids)].slice(0, 200);
 }

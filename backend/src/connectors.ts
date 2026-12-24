@@ -7,9 +7,10 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import type { Store } from "./storage.js";
+import { X_API_TOOLS, callXApiTool } from "./x-api.js";
 
-export type Connector = { id: string; name: string; transport: "http" | "stdio"; url: string;
-  command: string; args: string[]; token: string; enabled: boolean; marketplaceId?: string; env?: Record<string,string>; headers?: Record<string,string>; oauth?: boolean; oauthData?: { tokens?: any; client?: any; verifier?: string }; };
+export type Connector = { id: string; name: string; transport: "http" | "stdio" | "rest" | "x-api"; url: string;
+  command: string; args: string[]; token: string; enabled: boolean; marketplaceId?: string; notes?: string; env?: Record<string,string>; headers?: Record<string,string>; oauth?: boolean; oauthData?: { tokens?: any; client?: any; verifier?: string }; };
 
 /** Private MCP configurations; official SDK transports run on the phone's Node runtime. */
 export class Connectors {
@@ -38,16 +39,20 @@ export class Connectors {
     if (input.id && !previous) throw Error("Connection not found");
     if (!previous && this.records.size >= 64) throw Error("Connection limit reached");
     if (typeof input.name !== "string" || !input.name.trim() || input.name.length > 80) throw Error("Enter a connection name (1–80 characters)");
-    if (!["http", "stdio"].includes(input.transport)) throw Error("Choose HTTP or stdio transport");
-    const sameTarget = !previous || previous.transport === input.transport && (input.transport === "http" ? previous.url === input.url : previous.command === input.command);
+    if (!["http", "stdio", "rest", "x-api"].includes(input.transport)) throw Error("Choose HTTP, stdio, REST API, or X API transport");
+    const sameTarget = !previous || previous.transport === input.transport && (input.transport === "http" || input.transport === "rest" ? previous.url === input.url : input.transport === "x-api" ? true : previous.command === input.command);
+    const notes = input.notes === undefined ? (previous?.notes || "") : String(input.notes).trim().slice(0, 2000);
     const c: Connector = { id: previous?.id || randomUUID(), name: input.name.trim(), transport: input.transport,
       url: input.url || "", command: input.command || "", args: input.args || [],
-      token: input.clearToken ? "" : input.token || (sameTarget ? previous?.token : "") || "", enabled: input.enabled !== false, marketplaceId: input.marketplaceId ?? previous?.marketplaceId, env: this.secretMap(input.env, sameTarget ? previous?.env : undefined, false, input.preserveSecrets === true), headers: this.secretMap(input.headers, sameTarget ? previous?.headers : undefined, true, input.preserveSecrets === true), oauth: input.oauth === undefined ? previous?.oauth : input.oauth === true, oauthData: previous?.url === input.url ? previous?.oauthData : undefined };
+      token: input.clearToken ? "" : input.token || (sameTarget ? previous?.token : "") || "", enabled: input.enabled !== false, marketplaceId: input.marketplaceId ?? previous?.marketplaceId, notes, env: this.secretMap(input.env, sameTarget ? previous?.env : undefined, false, input.preserveSecrets === true), headers: this.secretMap(input.headers, sameTarget ? previous?.headers : undefined, true, input.preserveSecrets === true), oauth: input.oauth === undefined ? previous?.oauth : input.oauth === true, oauthData: previous?.url === input.url ? previous?.oauthData : undefined };
     if (c.marketplaceId !== undefined && (typeof c.marketplaceId !== "string" || !/^[a-z0-9-]{1,60}$/.test(c.marketplaceId))) throw Error("Invalid marketplace identity");
     if (typeof c.token !== "string" || c.token.length > 8000 || /[\r\n]/.test(c.token)) throw Error("Invalid bearer token");
-    if (c.transport === "http") {
+    if (c.transport === "http" || c.transport === "rest") {
       const url = new URL(c.url);
       if (url.username || url.password || [...url.searchParams.keys()].some(key=>/token|secret|password|api[_-]?key|authorization/i.test(key)) || url.hash || (url.protocol !== "https:" && !(url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)))) throw Error("Use HTTPS, or loopback HTTP, without URL credentials, secret query parameters or fragments");
+    } else if (c.transport === "x-api") {
+      c.url = "https://api.x.com/2";
+      c.oauth = false;
     } else if (typeof c.command !== "string" || !c.command.trim() || c.command.length > 500 || !Array.isArray(c.args) || c.args.length > 40 || c.args.some(a => typeof a !== "string" || a.length > 2000)) throw Error("Enter an executable and JSON array of arguments");
     for (const [state, pending] of this.pending) if (pending.id === c.id) this.pending.delete(state);
     this.github.cancel(c.id); await this.disconnect(c.id); this.records.set(c.id, c); await this.persist(); return this.list().find(item => item.id === c.id)!;
@@ -106,22 +111,113 @@ export class Connectors {
       catch (e) { await client.close().catch(() => {}); this.clients.delete(id); throw Error("MCP connection failed: " + this.redact(String(e))); }
     })(); this.clients.set(id, pending); return pending;
   }
-  async inspect(id: string) { const client = await this.client(id); const result = await client.listTools({}, { timeout: 20000 }); return { tools: result.tools.map(t => ({ name: t.name, description: t.description })), connected: true }; }
+  private builtinTools(c: Connector): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> | null {
+    if (c.transport === "x-api") return X_API_TOOLS;
+    if (c.transport === "rest") {
+      return [{
+        name: "api_request",
+        description: `Send an authenticated HTTP request to ${c.name} (${c.url}). Authentication headers and tokens are injected privately by PockoBots.${c.notes ? " Notes: " + c.notes : ""}`,
+        inputSchema: {
+          type: "object",
+          properties: {
+            method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE"], description: "HTTP method (default GET)." },
+            path: { type: "string", description: "Relative endpoint path appended to the configured base URL (e.g. /v1/items)." },
+            query: { type: "object", additionalProperties: { type: "string" }, description: "Optional query string parameters." },
+            body: { description: "Optional JSON request body for POST/PUT/PATCH." },
+          },
+          required: ["path"],
+        },
+      }];
+    }
+    return null;
+  }
+  private async callBuiltin(c: Connector, name: string, args: Record<string, unknown>, signal?: AbortSignal) {
+    if (c.transport === "x-api") {
+      const bearer = c.env?.X_BEARER_TOKEN || c.token || "";
+      const data = await callXApiTool(name, args, bearer, signal);
+      return { content: [{ type: "text" as const, text: this.redact(JSON.stringify(data)) }] };
+    }
+    if (c.transport === "rest") {
+      if (name !== "api_request") throw Error(`Unknown REST API tool: ${name}`);
+      const method = String(args.method || "GET").toUpperCase();
+      if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method)) throw Error("Unsupported HTTP method");
+      const rawPath = String(args.path ?? "").trim();
+      if (!rawPath || /^https?:\/\//i.test(rawPath) || rawPath.startsWith("//") || rawPath.includes("..")) {
+        throw Error("Use a relative path under the configured API base URL (for example /v1/items)");
+      }
+      const base = new URL(c.url.endsWith("/") ? c.url : c.url + "/");
+      const target = new URL(rawPath.replace(/^\/+/, ""), base);
+      if (target.origin !== base.origin) throw Error("Request path must stay on the configured API host");
+      if (args.query && typeof args.query === "object" && !Array.isArray(args.query)) {
+        for (const [k, v] of Object.entries(args.query as Record<string, unknown>)) {
+          if (v !== undefined && v !== null) target.searchParams.set(k, String(v));
+        }
+      }
+      const headers: Record<string, string> = { Accept: "application/json", ...c.headers };
+      if (c.token && !Object.keys(headers).some(k => k.toLowerCase() === "authorization")) {
+        headers.Authorization = "Bearer " + c.token;
+      }
+      let body: string | undefined;
+      if (args.body !== undefined && !["GET", "DELETE"].includes(method)) {
+        body = typeof args.body === "string" ? args.body : JSON.stringify(args.body);
+        if (!Object.keys(headers).some(k => k.toLowerCase() === "content-type")) headers["Content-Type"] = "application/json";
+      }
+      const response = await fetch(target.href, {
+        method, headers, body,
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000),
+      });
+      const text = await response.text();
+      return {
+        content: [{ type: "text" as const, text: this.redact(JSON.stringify({ status: response.status, ok: response.ok, url: target.href, body: text.slice(0, 25000) })) }],
+        isError: !response.ok,
+      };
+    }
+    throw Error("Not a built-in connector");
+  }
+  async inspect(id: string) {
+    this.require([id]); const c = this.records.get(id)!;
+    const builtin = this.builtinTools(c);
+    if (builtin) {
+      if (c.transport === "x-api" && !(c.env?.X_BEARER_TOKEN || c.token)) throw Error("Enter your X API v2 Bearer Token first");
+      return { tools: builtin.map(t => ({ name: t.name, description: t.description })), connected: true };
+    }
+    const client = await this.client(id); const result = await client.listTools({}, { timeout: 20000 }); return { tools: result.tools.map(t => ({ name: t.name, description: t.description })), connected: true };
+  }
   async discover(id:string,query=''){
     this.require([id]);const c=this.records.get(id)!;if(c.oauth&&!c.oauthData?.tokens)throw Error('Sign in to '+c.name+' in Marketplace first.');
-    const client=await this.client(id),tools:any[]=[];let cursor:string|undefined;
-    for(let page=0;page<10;page++){const result=await client.listTools({cursor},{timeout:20000});tools.push(...result.tools);cursor=result.nextCursor;if(!cursor)break;}
+    const builtin=this.builtinTools(c);
+    const tools:any[]=builtin?[...builtin]:[];
+    let cursor:string|undefined;
+    if(!builtin){
+      const client=await this.client(id);
+      for(let page=0;page<10;page++){const result=await client.listTools({cursor},{timeout:20000});tools.push(...result.tools);cursor=result.nextCursor;if(!cursor)break;}
+    }
     const terms=String(query).toLowerCase().split(/\s+/).filter(Boolean);const matches=tools.filter(t=>terms.every(term=>(t.name+' '+(t.description||'')).toLowerCase().includes(term)));
     return {connection:c.name,tools:matches.slice(0,20),more:matches.length>20||!!cursor,note:'Use call_integration_tool with the tool name and its inputSchema. Narrow the query if more is true.'};
   }
   async call(id:string,name:string,args:Record<string,unknown>,signal?:AbortSignal){
     this.require([id]);const c=this.records.get(id)!;if(c.oauth&&!c.oauthData?.tokens)throw Error('Sign in to '+c.name+' in Marketplace first.');
     if(typeof name!=='string'||!name||name.length>200||!args||typeof args!=='object'||Array.isArray(args))throw Error('Invalid integration tool call');
+    if(this.builtinTools(c))return this.callBuiltin(c,name,args,signal);
     const client=await this.client(id);return client.callTool({name,arguments:args},undefined,{signal,timeout:30000});
   }
   async tools(ids: string[]): Promise<AgentTool<any>[]> {
     this.require(ids); const tools: AgentTool<any>[] = [];
     for (const id of ids) {
+      const c = this.records.get(id)!;
+      const builtin = this.builtinTools(c);
+      if (builtin) {
+        for (const t of builtin) {
+          if (tools.length >= 64) throw Error("Selected connections expose too many tools (maximum 64)");
+          const name = "mcp_" + id.replaceAll("-", "").slice(0, 8) + "_" + t.name.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 42);
+          tools.push({ name, label: t.name, description: (c.name + ": " + t.description).slice(0, 3000), parameters: t.inputSchema as any,
+            execute: async (_call, args, signal) => {
+              const result = await this.callBuiltin(c, t.name, args as Record<string, unknown>, signal);
+              return { content: result.content, details: {}, isError: !!result.isError };
+            } });
+        }
+        continue;
+      }
       const client = await this.client(id); let cursor: string | undefined;
       for (let page = 0; page < 5; page++) {
         const result = await client.listTools({ cursor }, { timeout: 20000 });

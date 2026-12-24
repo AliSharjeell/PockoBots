@@ -26,8 +26,9 @@ import { BrowserBridge } from "./browser-bridge.js";
 import {Previews} from './previews.js';
 import {Webhooks} from './webhooks.js';
 import {BackupModel} from './backup-model.js';
-import { testConnection } from "./models.js";
+import { fetchProviderModels, testConnection } from "./models.js";
 import { GmailWatch } from "./gmail-watch.js";
+import { Skills } from "./skills.js";
 import { BOT_TEMPLATES as botTemplates } from "./templates.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -108,6 +109,7 @@ export async function createApp(options: {
   await gmail.init();
   const redactAll = (value: unknown) => gmail.redact(redact(value));
   const webhooks = new Webhooks(store, bots); await webhooks.init();
+  const skills = new Skills(store); await skills.init();
   const groups = new Groups(store,bots,publish,text=>backup.redact(connectors.redact(settings.apiKey ? text.split(settings.apiKey).join("[redacted]") : text))); await groups.init();
   const app = express();
   app.disable("x-powered-by");
@@ -207,7 +209,7 @@ export async function createApp(options: {
       jobs: [...processes.jobs.values()],
       projects: projects.list(),
       mobileTasks: mobile.list(),
-      groups: groups.list(), bots: bots.list(), botEngineEnabled: bots.enabled, connectors: connectors.list(), sharedMemory: bots.sharedMemoryText(), setup: bots.setupStatus(),
+      groups: groups.list(), bots: bots.list(), botEngineEnabled: bots.enabled, connectors: connectors.list(), skills: skills.list(), sharedMemory: bots.sharedMemoryText(), setup: bots.setupStatus(),
       webhooks: webhooks.getConfig(port),
     });
   });
@@ -249,6 +251,12 @@ export async function createApp(options: {
   app.post("/api/settings/test", async (req, res) =>
     res.json(await testConnection(validateSettings(req.body, settings))),
   );
+  app.post("/api/settings/models", async (req, res) =>
+    res.json({ models: await fetchProviderModels(validateSettings(req.body, settings)) }),
+  );
+  app.get("/api/skills", (_req, res) => res.json(skills.list()));
+  app.post("/api/skills", async (req, res) => res.status(201).json(await skills.save(req.body)));
+  app.delete("/api/skills/:id", async (req, res) => { await skills.remove(req.params.id); res.json({ ok: true }); });
   app.get("/api/projects", (_req, res) => res.json(projects.list()));
   registerProviderRoutes(app,{port,root:workspace.root,processes,terminals,token});
   registerMarketplaceApi(app,connectors,()=>sessions.anyBusy()||mobile.anyBusy());

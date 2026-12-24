@@ -544,6 +544,28 @@ export const marketplaceCatalog = [
     "availability": "setup-required",
     "setup": "1) In the main terminal run: curl -LsSf https://astral.sh/uv/install.sh | sh — then check that uvx runs. 2) Google Cloud Console: make a project and enable the Gmail, Drive and Calendar APIs. 3) OAuth consent screen: choose External and add your own Gmail address as a test user. 4) Credentials → Create credentials → OAuth client ID → Desktop application. A Desktop client needs no redirect URI. 5) Paste the client ID and secret here and save. 6) Test the connection; the server prints a Google sign-in link. Open it in the phone browser and approve the scopes. Gmail checking without model tokens uses the same client. This is a third-party MIT Workspace MCP server, not a Google-supported product.",
     "setupUrl": "https://workspacemcp.com/quick-start"
+  },
+  {
+    "id": "x-api",
+    "name": "X (Twitter) API",
+    "category": "research",
+    "website": "https://developer.x.com",
+    "description": "Search X posts, read post views, inspect creator timelines, and find 10x+ outliers via official X API v2.",
+    "transport": "x-api",
+    "url": "https://api.x.com/2",
+    "command": "",
+    "args": [],
+    "oauth": false,
+    "fields": [
+      {
+        "id": "bearer-token",
+        "label": "X API v2 Bearer Token",
+        "env": "X_BEARER_TOKEN"
+      }
+    ],
+    "availability": "setup-required",
+    "setup": "Create an app in the X Developer Portal (developer.x.com) with Basic or Pay-Per-Use read access and paste your Bearer Token here. Exposes x_search_posts, x_get_post, x_user_recent_posts, and x_find_outliers with official view counts (impression_count). Your token stays private and is redacted from tool output.",
+    "setupUrl": "https://developer.x.com/en/portal/dashboard"
   }
 ] as const;
 

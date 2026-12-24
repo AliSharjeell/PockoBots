@@ -24,7 +24,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private int pendingMotion=0,navigationEpoch=0;private boolean animatePage;private BotWorkspace workspace;private ChatMarkdown markdown;private final Runnable poll=()->refresh(false);
     /** Files picked for the next message, before it is sent. */
     private final ArrayList<PendingAttachment> pendingAttachments=new ArrayList<>();
-    private LinearLayout attachmentStrip;private androidx.activity.result.ActivityResultLauncher<String[]> filePicker;
+    private LinearLayout attachmentStrip,slashMenu;private androidx.activity.result.ActivityResultLauncher<String[]> filePicker;
     private androidx.activity.result.ActivityResultLauncher<Intent> assistantRole;
     private androidx.activity.result.ActivityResultLauncher<Intent> screenshot;
     private androidx.activity.result.ActivityResultLauncher<String> micPermission;
@@ -582,6 +582,15 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         replyBanner.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,16,true));
         bottomBarContainer.addView(replyBanner,new LinearLayout.LayoutParams(-1,-2));
 
+        // Interactive slash-command popup (appears when the user types '/').
+        slashMenu=column();
+        slashMenu.setVisibility(View.GONE);
+        slashMenu.setPadding(dp(8),dp(6),dp(8),dp(6));
+        slashMenu.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,18,true));
+        LinearLayout.LayoutParams slashParams=new LinearLayout.LayoutParams(-1,-2);
+        slashParams.bottomMargin=dp(4);
+        bottomBarContainer.addView(slashMenu,slashParams);
+
         // The files of the message that is being written, each with a way to remove it.
         attachmentStrip=row();
         attachmentStrip.setVisibility(View.GONE);
@@ -626,7 +635,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         AgentStyle.input(composer);
         composer.setBackgroundColor(android.graphics.Color.TRANSPARENT);composer.setTextColor(AgentStyle.TEXT);composer.setHintTextColor(AgentStyle.MUTED);
         String botHint=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("name"):"bot";
-        composer.setHint("Message "+botHint+"...");
+        composer.setHint("Message "+botHint+"... or type /");
         composer.setMaxLines(5);
         composer.setText(getSharedPreferences("bot-chats",0).getString("draft-"+selected,draft));
         inputCapsule.addView(composer,new LinearLayout.LayoutParams(0,-2,1));
@@ -637,7 +646,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
         // Right: Cupertino Telegram Send Button
         AgentIcon send=new AgentIcon(this,"send","Send to bot",this::handleComposerAction);composerAction=send;
-        composer.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){updateComposerAction();}public void afterTextChanged(android.text.Editable text){}});
+        composer.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){updateComposerAction();renderSlashMenu();}public void afterTextChanged(android.text.Editable text){}});
         bottomRow.addView(GlassControls.wrap(send,22f,true),new LinearLayout.LayoutParams(dp(42),dp(42)));
 
         bottomBarContainer.addView(bottomRow,new LinearLayout.LayoutParams(-1,-2));
@@ -825,8 +834,20 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     }
     private void send(){
         String value=composer.getText().toString().trim();if(value.isEmpty()&&pendingAttachments.isEmpty())return;
-        if(state.optJSONObject("settings").optString("executionProvider","byok").equals("byok")&&!state.optJSONObject("settings").optBoolean("hasActiveKey",state.optJSONObject("settings").optBoolean("hasKey"))){
-            new AlertDialog.Builder(this).setTitle("Connect your model").setMessage("Save your BYOK connection before sending tasks. Your draft will be kept.").setPositiveButton("Open settings",(d,n)->showScreen("Settings")).setNegativeButton("Cancel",null).show();
+        if(pendingAttachments.isEmpty()&&value.startsWith("/")){
+            String expanded=handleSlashCommand(value);
+            if(expanded==null){
+                if(composer!=null)composer.setText("");
+                if(slashMenu!=null)slashMenu.setVisibility(View.GONE);
+                return;
+            }
+            value=expanded;
+        }
+        JSONObject settings=state.optJSONObject("settings");
+        boolean byok=settings==null||settings.optString("executionProvider","byok").equals("byok");
+        boolean ready=settings!=null&&(settings.optBoolean("hasActiveKey")||settings.optBoolean("hasKey")||settings.optBoolean("localEndpoint"));
+        if(byok&&!ready){
+            new AlertDialog.Builder(this).setTitle("Connect your model").setMessage("Save your BYOK or local model connection before sending tasks. Your draft will be kept.").setPositiveButton("Open settings",(d,n)->showScreen("Settings")).setNegativeButton("Cancel",null).show();
             return;
         }
         String id=selected;
@@ -834,11 +855,118 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         try{if(!pendingAttachments.isEmpty())payload.put("attachments",FileAttachments.toJson(pendingAttachments));}catch(Exception e){error(e);return;}
         request("POST","/bots/"+id+"/messages",payload,v->{
             replyQuote="";if(replyBanner!=null){replyBanner.setVisibility(View.GONE);replyBanner.removeAllViews();}
+            if(slashMenu!=null)slashMenu.setVisibility(View.GONE);
             pendingAttachments.clear();renderAttachmentChips();
             if(id.equals(selected)&&composer!=null){composer.setText("");if(chatScroll!=null)chatScroll.latest();}
             draft="";getSharedPreferences("bot-chats",0).edit().remove("draft-"+id).apply();
             request("POST","/bots/"+id+"/resume",json(),r->refresh(false));
         });
+    }
+    /** Renders live slash-command suggestions for built-ins, MCPs, Custom APIs, and skills. */
+    private void renderSlashMenu(){
+        if(slashMenu==null||composer==null)return;
+        String raw=composer.getText().toString();
+        if(!raw.startsWith("/")||raw.contains("\n")){slashMenu.setVisibility(View.GONE);slashMenu.removeAllViews();return;}
+        String query=raw.toLowerCase(java.util.Locale.US).trim();
+        slashMenu.removeAllViews();
+        java.util.ArrayList<String[]> items=new java.util.ArrayList<>();
+        items.add(new String[]{"/mcp","Manage Custom MCPs & REST APIs","run"});
+        items.add(new String[]{"/mcp add","Add a new MCP server or REST API","run"});
+        items.add(new String[]{"/api","Add a Custom REST API connection","run"});
+        items.add(new String[]{"/skills","Browse & create reusable / skills","run"});
+        items.add(new String[]{"/skill new","Create a custom slash-command skill","run"});
+        items.add(new String[]{"/model","Switch model for this bot","run"});
+        items.add(new String[]{"/memory","Open bot & shared memory","run"});
+        items.add(new String[]{"/summarize","Compact & summarize this chat","run"});
+        items.add(new String[]{"/clear","Clear chat messages","run"});
+        items.add(new String[]{"/backup","Export app backup","run"});
+        items.add(new String[]{"/help","Show all slash commands, MCPs & skills","run"});
+        JSONArray skills=state.optJSONArray("skills");
+        if(skills!=null)for(int i=0;i<skills.length();i++){
+            JSONObject s=skills.optJSONObject(i);if(s==null)continue;
+            String slug=s.optString("slug");if(slug.isEmpty())continue;
+            String desc=s.optString("description",s.optString("name"));
+            items.add(new String[]{"/"+slug,desc,"insert"});
+        }
+        JSONArray conns=state.optJSONArray("connectors");
+        if(conns!=null)for(int i=0;i<conns.length();i++){
+            JSONObject c=conns.optJSONObject(i);if(c==null||!c.optBoolean("enabled",true))continue;
+            String cname=c.optString("name");if(cname.isEmpty())continue;
+            items.add(new String[]{"/use "+cname,"Use "+cname+" integration in this message","insert"});
+        }
+        int shown=0;
+        for(String[] entry:items){
+            if(!entry[0].toLowerCase(java.util.Locale.US).startsWith(query)&&!entry[1].toLowerCase(java.util.Locale.US).contains(query.substring(1)))continue;
+            LinearLayout item=row();item.setPadding(dp(10),dp(8),dp(10),dp(8));item.setGravity(Gravity.CENTER_VERTICAL);
+            TextView cmd=text(entry[0],13);cmd.setTypeface(AgentStyle.font(this),Typeface.BOLD);cmd.setTextColor(AgentStyle.BLUE);
+            TextView desc=muted("  "+entry[1],12);desc.setSingleLine(true);desc.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            item.addView(cmd);item.addView(desc,new LinearLayout.LayoutParams(0,-2,1));
+            final String chosenCmd=entry[0],mode=entry[2];
+            item.setOnClickListener(v->{
+                if(mode.equals("run")){
+                    composer.setText("");slashMenu.setVisibility(View.GONE);
+                    handleSlashCommand(chosenCmd);
+                }else{
+                    composer.setText(chosenCmd+" ");composer.setSelection(composer.getText().length());
+                    slashMenu.setVisibility(View.GONE);
+                }
+            });
+            slashMenu.addView(item,new LinearLayout.LayoutParams(-1,-2));
+            if(++shown>=6)break;
+        }
+        slashMenu.setVisibility(shown>0?View.VISIBLE:View.GONE);
+    }
+    /** Runs a UI slash command (returns null) or expands a skill / MCP command into a prompt to send. */
+    private String handleSlashCommand(String raw){
+        String trimmed=raw.trim();
+        String lower=trimmed.toLowerCase(java.util.Locale.US);
+        if(lower.equals("/mcp")||lower.equals("/mcps")){openCustomConnections();return null;}
+        if(lower.equals("/mcp add")){connectionForm(null,"http");return null;}
+        if(lower.equals("/api")||lower.equals("/api add")){connectionForm(null,"rest");return null;}
+        if(lower.equals("/skills")||lower.equals("/skill")){openSkillsSheet();return null;}
+        if(lower.equals("/skill new")||lower.equals("/skills new")){skillForm(null);return null;}
+        if(lower.equals("/memory")){showScreen("Memory");return null;}
+        if(lower.equals("/backup")){exportBackup();return null;}
+        if(lower.equals("/summarize")){
+            if(!selected.isEmpty())requestQuiet("POST","/bots/"+selected+"/summarize",null,v->{refresh(false);Toast.makeText(this,"Conversation summarized",Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't summarize this conversation",Toast.LENGTH_LONG).show(),true);
+            return null;
+        }
+        if(lower.equals("/clear")){
+            if(!selected.isEmpty())new AlertDialog.Builder(this).setTitle("Clear messages").setMessage("Clear message history for this bot?").setPositiveButton("Clear",(d,w)->request("DELETE","/bots/"+selected+"/messages",json(),r->refresh(false))).setNegativeButton("Cancel",null).show();
+            return null;
+        }
+        if(lower.equals("/model")){
+            if(!selected.isEmpty())pickModel(picked->request("PUT","/bots/"+selected,json("model",picked),v->{refresh(false);Toast.makeText(this,"Bot model: "+(picked.isEmpty()?"Default":picked),Toast.LENGTH_SHORT).show();}));
+            return null;
+        }
+        if(lower.equals("/help")){showSlashHelp();return null;}
+        if(lower.startsWith("/use ")){
+            String rest=trimmed.substring(5).trim();
+            return "Use the installed integration ("+rest+") via list_integrations / integration_tools / call_integration_tool for this request: "+rest;
+        }
+        int space=trimmed.indexOf(' ');
+        String slug=(space>0?trimmed.substring(1,space):trimmed.substring(1)).toLowerCase(java.util.Locale.US);
+        String args=space>0?trimmed.substring(space+1).trim():"";
+        JSONArray skills=state.optJSONArray("skills");
+        if(skills!=null)for(int i=0;i<skills.length();i++){
+            JSONObject s=skills.optJSONObject(i);if(s==null)continue;
+            if(slug.equals(s.optString("slug").toLowerCase(java.util.Locale.US))){
+                return "[Skill: "+s.optString("name")+"]\n"+s.optString("prompt")+(args.isEmpty()?"":"\n\nRequest: "+args);
+            }
+        }
+        Toast.makeText(this,"Unknown command /"+slug+". Type /help to see commands.",Toast.LENGTH_SHORT).show();
+        return null;
+    }
+    private void showSlashHelp(){
+        AgentSheet sheet=new AgentSheet(this,"Slash commands");
+        sheet.content.addView(muted("/mcp — Manage Custom MCPs & REST APIs\n/mcp add — Add an MCP server\n/api — Connect a Custom REST API\n/skills — Browse & create reusable skills\n/skill new — Create a custom /command skill\n/use <name> <task> — Call an installed integration\n/model — Switch this bot's model\n/memory — Open bot & shared memory\n/summarize — Compact this conversation\n/clear — Clear chat history\n/backup — Export backup",13));
+        JSONArray skills=state.optJSONArray("skills");
+        if(skills!=null&&skills.length()>0){
+            StringBuilder sb=new StringBuilder("Installed skills:\n");
+            for(int i=0;i<skills.length();i++){JSONObject s=skills.optJSONObject(i);if(s!=null)sb.append("/").append(s.optString("slug")).append(" — ").append(s.optString("name")).append("\n");}
+            sheet.content.addView(muted(sb.toString().trim(),12));
+        }
+        sheet.action("Done",sheet.dialog::dismiss,true);sheet.show();
     }
     private void setReplyQuote(String author, String snippet){
         if(replyBanner==null)return;
@@ -1329,34 +1457,119 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==61&&BotLocationService.permitted(this))BotLocationService.enable(this);if(screen.equals("Permissions"))showScreen("Permissions");}
     @Override public void onBackPressed(){if(settingsChild()){showScreen("Settings");return;}if(!screen.equals("Chat")){showScreen("Chat");return;}if(!selected.isEmpty())open("");else super.onBackPressed();}
+    void openCustomConnections(){connections();}
+    void openSkillsSheet(){
+        marketplaceRequest("GET","/skills",null,value->{
+            AgentSheet sheet=new AgentSheet(this,"Skills & / commands");JSONArray list=value instanceof JSONArray?(JSONArray)value:new JSONArray();
+            for(int i=0;i<list.length();i++){
+                JSONObject skill=list.optJSONObject(i);if(skill==null)continue;
+                LinearLayout item=row();item.setPadding(dp(4),dp(12),dp(4),dp(12));LinearLayout labels=column();
+                TextView title=text("/"+skill.optString("slug")+"  ·  "+skill.optString("name"),15);title.setTypeface(AgentStyle.font(this),Typeface.BOLD);
+                labels.addView(title);
+                labels.addView(muted(skill.optString("description").isEmpty()?skill.optString("prompt"):skill.optString("description"),12));
+                item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));item.addView(muted(">",18));
+                item.setOnClickListener(v->{
+                    sheet.dialog.dismiss();
+                    AgentSheet act=new AgentSheet(this,"/"+skill.optString("slug"));
+                    act.content.addView(muted(skill.optString("prompt"),13));
+                    if(composer!=null&&!selected.isEmpty())act.action("Insert in chat",()->{act.dialog.dismiss();composer.setText("/"+skill.optString("slug")+" ");composer.setSelection(composer.getText().length());},true);
+                    if(!skill.optBoolean("builtin")){
+                        act.action("Edit",()->{act.dialog.dismiss();skillForm(skill);},false);
+                        act.action("Delete",()->{act.dialog.dismiss();marketplaceRequest("DELETE","/skills/"+skill.optString("id"),null,r->{refresh(false);openSkillsSheet();},err->AgentSheet.message(this,"Couldn't delete skill",err));},false);
+                    }
+                    act.action("Close",act.dialog::dismiss,false);act.show();
+                });
+                sheet.content.addView(item);View line=new View(this);line.setBackgroundColor(AgentStyle.BORDER);sheet.content.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
+            }
+            sheet.action("New skill",()->{sheet.dialog.dismiss();skillForm(null);},true);
+            sheet.action("Done",sheet.dialog::dismiss,false);sheet.show();
+        },error->AgentSheet.message(this,"Couldn't load skills",error));
+    }
+    private void skillForm(JSONObject previous){
+        AgentSheet sheet=new AgentSheet(this,previous==null?"New / skill":"Edit / skill");LinearLayout form=sheet.content;
+        EditText slug=field(form,"Command slug (e.g. x-hooks)",previous==null?"":previous.optString("slug"),false);
+        EditText name=field(form,"Display name",previous==null?"":previous.optString("name"),false);
+        EditText desc=field(form,"Short description",previous==null?"":previous.optString("description"),false);
+        EditText prompt=field(form,"Skill instructions",previous==null?"":previous.optString("prompt"),false);
+        prompt.setSingleLine(false);prompt.setMinLines(4);prompt.setGravity(Gravity.TOP);
+        TextView status=muted("",12);status.setVisibility(View.GONE);form.addView(status);
+        Button save=sheet.action("Save skill",()->{},true);
+        save.setOnClickListener(v->{
+            JSONObject data=json("slug",slug.getText().toString().trim(),"name",name.getText().toString().trim(),"description",desc.getText().toString().trim(),"prompt",prompt.getText().toString().trim());
+            if(previous!=null)try{data.put("id",previous.optString("id"));}catch(Exception ignored){}
+            save.setEnabled(false);status.setVisibility(View.GONE);
+            marketplaceRequest("POST","/skills",data,result->{sheet.dialog.dismiss();refresh(false);openSkillsSheet();},error->{save.setEnabled(true);status.setText(error);status.setVisibility(View.VISIBLE);});
+        });
+        sheet.action("Cancel",sheet.dialog::dismiss,false);sheet.show();
+    }
+    private static JSONObject parseKeyValueLines(String raw)throws Exception{
+        JSONObject out=new JSONObject();
+        if(raw==null||raw.trim().isEmpty())return out;
+        for(String line:raw.split("\\r?\\n")){
+            String trimmed=line.trim();if(trimmed.isEmpty()||trimmed.startsWith("#"))continue;
+            int eq=trimmed.indexOf('=');if(eq<=0)throw new IllegalArgumentException("Use KEY=VALUE on each line: "+trimmed);
+            out.put(trimmed.substring(0,eq).trim(),trimmed.substring(eq+1).trim());
+        }
+        return out;
+    }
     private void connections(){
         marketplaceRequest("GET","/connectors",null,value->{
-            AgentSheet sheet=new AgentSheet(this,"Custom MCP connections");JSONArray list=(JSONArray)value;int count=0;
+            AgentSheet sheet=new AgentSheet(this,"Custom MCP & APIs");JSONArray list=(JSONArray)value;int count=0;
             for(int i=0;i<list.length();i++){
                 JSONObject connection=list.optJSONObject(i);if(!connection.optString("marketplaceId").isEmpty())continue;count++;
-                LinearLayout item=row();item.setPadding(dp(4),dp(14),dp(4),dp(14));LinearLayout labels=column();TextView name=text(connection.optString("name"),16);name.setTypeface(AgentStyle.font(this),Typeface.BOLD);labels.addView(name);labels.addView(muted(connection.optString("transport").equals("http")?connection.optString("url"):"Local command: "+connection.optString("command"),12));item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));item.addView(muted(">",18));sheet.content.addView(item);item.setOnClickListener(v->{sheet.dialog.dismiss();connectionActions(connection);});View line=new View(this);line.setBackgroundColor(AgentStyle.BORDER);sheet.content.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
+                String tr=connection.optString("transport");
+                String subtitle=tr.equals("rest")?"REST API · "+connection.optString("url"):tr.equals("http")?"HTTP MCP · "+connection.optString("url"):"Local MCP · "+connection.optString("command");
+                LinearLayout item=row();item.setPadding(dp(4),dp(14),dp(4),dp(14));LinearLayout labels=column();TextView name=text(connection.optString("name"),16);name.setTypeface(AgentStyle.font(this),Typeface.BOLD);labels.addView(name);labels.addView(muted(subtitle,12));item.addView(labels,new LinearLayout.LayoutParams(0,-2,1));item.addView(muted(">",18));sheet.content.addView(item);item.setOnClickListener(v->{sheet.dialog.dismiss();connectionActions(connection);});View line=new View(this);line.setBackgroundColor(AgentStyle.BORDER);sheet.content.addView(line,new LinearLayout.LayoutParams(-1,dp(1)));
             }
-            if(count==0)sheet.content.addView(muted("No custom connections yet. Add an HTTP endpoint or a local MCP command.",14));
-            sheet.action("Add connection",()->{sheet.dialog.dismiss();connectionForm(null);},true);sheet.action("Done",sheet.dialog::dismiss,false);sheet.show();
+            if(count==0)sheet.content.addView(muted("No custom connections yet. Add a Custom REST API, HTTP MCP endpoint, or local MCP command.",14));
+            sheet.action("Add Custom API",()->{sheet.dialog.dismiss();connectionForm(null,"rest");},true);
+            sheet.action("Add MCP server",()->{sheet.dialog.dismiss();connectionForm(null,"http");},false);
+            sheet.action("Done",sheet.dialog::dismiss,false);sheet.show();
         },error->AgentSheet.message(this,"Couldn't load connections",error));
     }
     private void connectionActions(JSONObject connection){
-        AgentSheet sheet=new AgentSheet(this,connection.optString("name"));sheet.content.addView(muted(connection.optString("transport").equals("http")?connection.optString("url"):connection.optString("command"),13));String id=connection.optString("id");
+        String tr=connection.optString("transport");
+        AgentSheet sheet=new AgentSheet(this,connection.optString("name"));sheet.content.addView(muted(tr.equals("stdio")?connection.optString("command"):connection.optString("url"),13));String id=connection.optString("id");
         if(connection.optBoolean("oauth"))sheet.action("Sign in",()->{sheet.dialog.dismiss();marketplaceRequest("POST","/connectors/"+id+"/oauth/start",json(),value->{JSONObject auth=(JSONObject)value;String url=auth.optString("authorizationUrl");if(!url.isEmpty())openUrl(url);else AgentSheet.message(this,"Sign-in",auth.optString("status").equals("authorized")?"Already signed in. Check the connection to load its tools.":"No sign-in URL was returned.");},error->AgentSheet.message(this,"Couldn't sign in",error));},true);
         sheet.action("Check connection",()->{sheet.dialog.dismiss();marketplaceRequest("POST","/connectors/"+id+"/test",json(),value->{JSONArray tools=((JSONObject)value).optJSONArray("tools");AgentSheet.message(this,"Connection ready",(tools==null?0:tools.length())+" tools available");},error->AgentSheet.message(this,"Connection failed",error));},false);
-        sheet.action("Edit",()->{sheet.dialog.dismiss();connectionForm(connection);},false);
+        sheet.action("Edit",()->{sheet.dialog.dismiss();connectionForm(connection,tr);},false);
         sheet.action("Remove connection",()->{sheet.dialog.dismiss();AgentSheet confirm=new AgentSheet(this,"Remove connection?");confirm.content.addView(muted("Bots using "+connection.optString("name")+" will lose access to its tools.",13));confirm.action("Remove",()->marketplaceRequest("DELETE","/connectors/"+id,null,result->{confirm.dialog.dismiss();refresh(false);connections();},error->AgentSheet.message(this,"Couldn't remove connection",error)),true);confirm.action("Cancel",confirm.dialog::dismiss,false);confirm.show();},false);sheet.show();
     }
-    private void connectionForm(JSONObject previous){
-        AgentSheet sheet=new AgentSheet(this,previous==null?"Add MCP connection":"Edit MCP connection");LinearLayout form=sheet.content;
+    private void connectionForm(JSONObject previous){connectionForm(previous,previous==null?"http":previous.optString("transport","http"));}
+    private void connectionForm(JSONObject previous,String initialMode){
+        AgentSheet sheet=new AgentSheet(this,previous==null?"Add API / MCP connection":"Edit connection");LinearLayout form=sheet.content;
         EditText name=field(form,"Name",previous==null?"":previous.optString("name"),false);
-        final boolean[] http={previous==null||previous.optString("transport").equals("http")};LinearLayout modes=AgentStyle.segment(this);Button endpoint=button(modes,"HTTP endpoint",()->{},false),local=button(modes,"Local command",()->{},false);for(Button choice:new Button[]{endpoint,local})choice.setLayoutParams(new LinearLayout.LayoutParams(0,dp(44),1));form.addView(modes,new LinearLayout.LayoutParams(-1,dp(52)));
+        final String[] mode={initialMode.equals("rest")||initialMode.equals("stdio")?initialMode:"http"};
+        LinearLayout modes=AgentStyle.segment(this);
+        Button restBtn=button(modes,"Custom API",()->{},false),httpBtn=button(modes,"HTTP MCP",()->{},false),localBtn=button(modes,"Local MCP",()->{},false);
+        for(Button choice:new Button[]{restBtn,httpBtn,localBtn}){choice.setTextSize(11);choice.setLayoutParams(new LinearLayout.LayoutParams(0,dp(44),1));}
+        form.addView(modes,new LinearLayout.LayoutParams(-1,dp(52)));
         LinearLayout web=column(),stdio=column();form.addView(web);form.addView(stdio);
-        EditText url=field(web,"Endpoint URL",previous==null?"":previous.optString("url"),false),token=field(web,previous!=null&&previous.optBoolean("hasToken")?"Bearer token - saved; leave blank to keep":"Bearer token (optional)","",true);
+        EditText url=field(web,"Base / Endpoint URL",previous==null?"":previous.optString("url"),false);
+        EditText token=field(web,previous!=null&&previous.optBoolean("hasToken")?"Bearer token - saved; blank keeps it":"Bearer token / API key (optional)","",true);
+        EditText headers=field(web,"Custom headers (KEY=VALUE per line, optional)","",false);headers.setSingleLine(false);headers.setMinLines(2);headers.setGravity(Gravity.TOP);
+        EditText notes=field(web,"API endpoints / notes (optional)",previous==null?"":previous.optString("notes",""),false);notes.setSingleLine(false);notes.setMinLines(2);notes.setGravity(Gravity.TOP);
         CheckBox oauth=new CheckBox(this);oauth.setText("Use browser sign-in (MCP OAuth)");oauth.setTypeface(AgentStyle.font(this));oauth.setLetterSpacing(-.06f);oauth.setTextColor(AgentStyle.TEXT);oauth.setChecked(previous!=null&&previous.optBoolean("oauth"));web.addView(oauth);
-        EditText command=field(stdio,"Executable",previous==null?"npx":previous.optString("command"),false),args=field(stdio,"Arguments (JSON array)",previous==null||previous.optJSONArray("args")==null?"[]":previous.optJSONArray("args").toString(),false);
-        Runnable renderMode=()->{AgentStyle.selected(endpoint,http[0]);AgentStyle.selected(local,!http[0]);web.setVisibility(http[0]?View.VISIBLE:View.GONE);stdio.setVisibility(http[0]?View.GONE:View.VISIBLE);};endpoint.setOnClickListener(v->{http[0]=true;renderMode.run();});local.setOnClickListener(v->{http[0]=false;renderMode.run();});renderMode.run();
+        EditText command=field(stdio,"Executable (e.g. npx, node, python3)",previous==null?"npx":previous.optString("command"),false);
+        EditText args=field(stdio,"Arguments (JSON array)",previous==null||previous.optJSONArray("args")==null?"[]":previous.optJSONArray("args").toString(),false);
+        EditText envVars=field(stdio,"Env vars / API keys (KEY=VALUE per line)","",false);envVars.setSingleLine(false);envVars.setMinLines(2);envVars.setGravity(Gravity.TOP);
+        Runnable renderMode=()->{
+            AgentStyle.selected(restBtn,mode[0].equals("rest"));AgentStyle.selected(httpBtn,mode[0].equals("http"));AgentStyle.selected(localBtn,mode[0].equals("stdio"));
+            boolean isWeb=!mode[0].equals("stdio");
+            web.setVisibility(isWeb?View.VISIBLE:View.GONE);stdio.setVisibility(isWeb?View.GONE:View.VISIBLE);
+            oauth.setVisibility(mode[0].equals("http")?View.VISIBLE:View.GONE);
+            notes.setVisibility(mode[0].equals("rest")?View.VISIBLE:View.GONE);
+        };
+        restBtn.setOnClickListener(v->{mode[0]="rest";renderMode.run();});httpBtn.setOnClickListener(v->{mode[0]="http";renderMode.run();});localBtn.setOnClickListener(v->{mode[0]="stdio";renderMode.run();});renderMode.run();
         TextView status=muted("",12);status.setVisibility(View.GONE);form.addView(status);Button save=sheet.action("Save connection",()->{},true);
-        save.setOnClickListener(v->{try{JSONObject data=json("name",name.getText().toString().trim(),"transport",http[0]?"http":"stdio","url",http[0]?url.getText().toString().trim():"","token",http[0]?token.getText().toString():"","command",http[0]?"":command.getText().toString().trim(),"args",http[0]?new JSONArray():new JSONArray(args.getText().toString()),"oauth",http[0]&&oauth.isChecked(),"enabled",previous==null||previous.optBoolean("enabled",true));if(previous!=null)data.put("id",previous.optString("id"));save.setEnabled(false);status.setVisibility(View.GONE);marketplaceRequest("POST","/connectors",data,result->{sheet.dialog.dismiss();refresh(false);connections();},error->{save.setEnabled(true);status.setText(error);status.setVisibility(View.VISIBLE);});}catch(Exception error){status.setText("Check the arguments JSON: "+error.getMessage());status.setVisibility(View.VISIBLE);}});sheet.action("Cancel",sheet.dialog::dismiss,false);sheet.show();
+        save.setOnClickListener(v->{try{
+            boolean isStdio=mode[0].equals("stdio");
+            JSONObject data=json("name",name.getText().toString().trim(),"transport",mode[0],"url",isStdio?"":url.getText().toString().trim(),"token",isStdio?"":token.getText().toString(),"command",isStdio?command.getText().toString().trim():"","args",isStdio?new JSONArray(args.getText().toString()):new JSONArray(),"oauth",mode[0].equals("http")&&oauth.isChecked(),"notes",mode[0].equals("rest")?notes.getText().toString().trim():"","preserveSecrets",true,"enabled",previous==null||previous.optBoolean("enabled",true));
+            JSONObject parsedHeaders=parseKeyValueLines(headers.getText().toString());if(parsedHeaders.length()>0)data.put("headers",parsedHeaders);
+            JSONObject parsedEnv=parseKeyValueLines(envVars.getText().toString());if(parsedEnv.length()>0)data.put("env",parsedEnv);
+            if(previous!=null)data.put("id",previous.optString("id"));
+            save.setEnabled(false);status.setVisibility(View.GONE);
+            marketplaceRequest("POST","/connectors",data,result->{sheet.dialog.dismiss();refresh(false);connections();},error->{save.setEnabled(true);status.setText(error);status.setVisibility(View.VISIBLE);});
+        }catch(Exception error){status.setText(error.getMessage());status.setVisibility(View.VISIBLE);}});sheet.action("Cancel",sheet.dialog::dismiss,false);sheet.show();
     }
 }
