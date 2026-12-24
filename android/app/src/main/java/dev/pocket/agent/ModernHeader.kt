@@ -57,20 +57,11 @@ fun ModernTopBar(
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Left Action Button (Back or New)
+        // Left Action Button (Back or New) — Glisse Liquid Glass
         Box(
             modifier = Modifier
                 .size(42.dp)
-                .clip(CircleShape)
-                .background(
-                    if (dark) Color(0xFF181B26).copy(alpha = 0.85f)
-                    else Color(0xFFFFFFFF).copy(alpha = 0.9f)
-                )
-                .border(
-                    width = 1.dp,
-                    color = if (dark) Color(0xFF2B3042) else Color(0xFFE2E8F0),
-                    shape = CircleShape
-                )
+                .glisseGlass(dark = dark, corner = 21.dp, variant = GlisseVariant.Regular)
                 .semantics {
                     contentDescription = if (isInbox) "New conversation" else "Back to messages"
                 }
@@ -183,20 +174,11 @@ fun ModernTopBar(
 
         Spacer(modifier = Modifier.width(10.dp))
 
-        // Right Action Button (Tools / Menu)
+        // Right Action Button (Tools / Menu) — Glisse Liquid Glass
         Box(
             modifier = Modifier
                 .size(42.dp)
-                .clip(CircleShape)
-                .background(
-                    if (dark) Color(0xFF181B26).copy(alpha = 0.85f)
-                    else Color(0xFFFFFFFF).copy(alpha = 0.9f)
-                )
-                .border(
-                    width = 1.dp,
-                    color = if (dark) Color(0xFF2B3042) else Color(0xFFE2E8F0),
-                    shape = CircleShape
-                )
+                .glisseGlass(dark = dark, corner = 21.dp, variant = GlisseVariant.Regular)
                 .semantics {
                     contentDescription = "Conversation tools"
                 }

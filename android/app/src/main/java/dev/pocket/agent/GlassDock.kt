@@ -2,41 +2,34 @@ package dev.pocket.agent
 
 import android.content.Context
 import android.view.View
-import androidx.compose.ui.res.painterResource
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.em
-import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
 import java.util.function.IntConsumer
+import kotlin.math.roundToInt
 
 data class DockTabItem(
     val label: String,
@@ -59,6 +52,11 @@ val WorkspaceTabs = listOf(
     DockTabItem("Files", R.drawable.phosphor_folder_open_regular, R.drawable.phosphor_folder_open_fill)
 )
 
+/**
+ * Glisse-style floating TabBar (0kzh/glisse src/tab-bar.tsx):
+ * A floating Glisse glass capsule with a spring-animated sliding optical lens pill
+ * that glides smoothly to the selected tab.
+ */
 @Composable
 fun GlassDockBar(
     dark: Boolean = true,
@@ -67,82 +65,113 @@ fun GlassDockBar(
     tabs: List<DockTabItem> = DockTabs,
     compact: Boolean = false
 ) {
+    val safeIndex = selectedIndex.coerceIn(0, (tabs.size - 1).coerceAtLeast(0))
+    val lensFraction by animateFloatAsState(
+        targetValue = safeIndex.toFloat(),
+        animationSpec = spring(
+            dampingRatio = 0.74f,
+            stiffness = 430f
+        ),
+        label = "glisseTabLens"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 14.dp, top = if (compact) 6.dp else 14.dp, end = 14.dp, bottom = 6.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
-                .widthIn(max = if (compact) 280.dp else 300.dp)
+                .widthIn(max = if (compact) 280.dp else 308.dp)
                 .fillMaxWidth()
                 .shadow(
-                    elevation = if (!dark) 0.dp else if (compact) 6.dp else 16.dp,
+                    elevation = if (!dark) 4.dp else if (compact) 8.dp else 18.dp,
                     shape = RoundedCornerShape(32.dp),
-                    spotColor = if (dark) Color(0xFF000000) else Color(0x33000000)
+                    spotColor = if (dark) Color(0xCC000000) else Color(0x22000000)
                 )
-                .pockoGlass(dark, 32.dp)
+                .glisseGlass(
+                    dark = dark,
+                    corner = 32.dp,
+                    variant = GlisseVariant.Regular,
+                    interactiveScale = false
+                )
                 .padding(4.dp)
-                .height(if (compact) 40.dp else 58.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .height(if (compact) 40.dp else 56.dp)
         ) {
-            tabs.forEachIndexed { index, tab ->
-                val selected = selectedIndex == index
-                val tabActiveBg by animateColorAsState(
-                    targetValue = when {
-                        selected && dark -> Color.White.copy(alpha = 0.09f)
-                        selected && !dark -> Color(0xFF18181B).copy(alpha = 0.06f)
-                        else -> Color.Transparent
-                    },
-                    animationSpec = tween(durationMillis = 200),
-                    label = "tabBg"
-                )
+            val count = tabs.size.coerceAtLeast(1)
+            val slotWidth = maxWidth / count
+            val slotWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { slotWidth.toPx() }
 
-                val contentTint = if (dark) Color.White else Color(0xFF18181B)
+            // Glisse sliding optical lens pill behind the active tab
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((lensFraction * slotWidthPx).roundToInt(), 0) }
+                    .width(slotWidth)
+                    .fillMaxHeight()
+                    .glisseGlass(
+                        dark = dark,
+                        corner = 26.dp,
+                        variant = GlisseVariant.Lens,
+                        interactiveScale = false
+                    )
+            )
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(26.dp))
-                        .background(tabActiveBg, RoundedCornerShape(26.dp))
-                        .then(
-                            if (selected && dark) {
-                                Modifier.border(
-                                    width = 1.dp,
-                                    color = Color.White.copy(alpha = 0.04f),
-                                    shape = RoundedCornerShape(26.dp)
-                                )
-                            } else Modifier
-                        )
-                        .semantics {
-                            contentDescription = tab.label
-                            role = Role.Tab
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {
-                            onTabSelected(index)
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { index, tab ->
+                    val selected = index == safeIndex
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    val iconScale by animateFloatAsState(
+                        targetValue = when {
+                            pressed -> 0.90f
+                            selected -> 1.06f
+                            else -> 1f
                         },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = 500f
+                        ),
+                        label = "tabIconScale"
+                    )
+                    val contentTint = when {
+                        selected && dark -> Color.White
+                        selected && !dark -> Color(0xFF0088FF)
+                        dark -> Color.White.copy(alpha = 0.78f)
+                        else -> Color(0xFF18181B).copy(alpha = 0.72f)
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(26.dp))
+                            .semantics {
+                                contentDescription = tab.label
+                                role = Role.Tab
+                            }
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null
+                            ) {
+                                onTabSelected(index)
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier.size(if (compact) 20.dp else 24.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(if (selected) tab.selectedIcon else tab.icon),
-                                contentDescription = null,
-                                tint = contentTint,
-                                modifier = Modifier.size(if (compact) 20.dp else 24.dp)
-                            )
-                        }
+                        Icon(
+                            painter = painterResource(if (selected) tab.selectedIcon else tab.icon),
+                            contentDescription = null,
+                            tint = contentTint,
+                            modifier = Modifier
+                                .size(if (compact) 20.dp else 24.dp)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                        )
                     }
                 }
             }
@@ -150,13 +179,15 @@ fun GlassDockBar(
     }
 }
 
-/** Kyant Backdrop refraction with modern Material 3 icons and live preview support. */
+/** Glisse Liquid Glass tab dock with sliding optical lens pill. */
 object GlassDock {
     @JvmStatic
-    fun create(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View = createDock(context, dark, selected, DockTabs, action)
+    fun create(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View =
+        createDock(context, dark, selected, DockTabs, action)
 
     @JvmStatic
-    fun createWorkspace(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View = createDock(context, dark, selected, WorkspaceTabs, action)
+    fun createWorkspace(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View =
+        createDock(context, dark, selected, WorkspaceTabs, action)
 
     private fun createDock(context: Context, dark: Boolean, selected: Int, tabs: List<DockTabItem>, action: IntConsumer): View =
         ComposeView(context).apply {
@@ -175,7 +206,7 @@ object GlassDock {
         }
 }
 
-@Preview(name = "Glass Dock - Dark Mode", showBackground = true, backgroundColor = 0xFF090A0F)
+@Preview(name = "Glisse Dock - Dark Mode", showBackground = true, backgroundColor = 0xFF090A0F)
 @Composable
 private fun PreviewGlassDockDark() {
     PockoTheme(darkTheme = true) {
@@ -185,7 +216,7 @@ private fun PreviewGlassDockDark() {
     }
 }
 
-@Preview(name = "Glass Dock - Light Mode", showBackground = true, backgroundColor = 0xFFF8FAFC)
+@Preview(name = "Glisse Dock - Light Mode", showBackground = true, backgroundColor = 0xFFF8FAFC)
 @Composable
 private fun PreviewGlassDockLight() {
     PockoTheme(darkTheme = false) {

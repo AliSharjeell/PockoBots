@@ -60,17 +60,12 @@ fun ModernSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(if (dark) Color(0xFF121214) else Color(0xFFFFFFFF))
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    listOf(
-                        if (dark) Color(0xFF38383B) else Color(0xFFE2E8F0),
-                        Color.Transparent
-                    )
-                ),
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            .glisseGlass(
+                dark = dark,
+                corner = 28.dp,
+                variant = GlisseVariant.Sheet,
+                interactiveScale = false,
+                topOnly = true
             )
             .padding(horizontal = 20.dp, vertical = 14.dp)
             .navigationBarsPadding()
