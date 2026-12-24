@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Store } from "./storage.js";
 
 /**
@@ -16,7 +16,7 @@ export type GmailWatchLog = { enabled: boolean; botId: string; senders: string[]
   connected: boolean; status: "off" | "needs_credentials" | "needs_sign_in" | "ready" | "error"; lastCheck?: number; lastRun?: number;
   lastError?: string; lastMessage?: string; note: string };
 type State = { enabled: boolean; botId: string; senders: string[]; keywords: string[]; intervalMinutes: number;
-  known: string[]; lastCheck?: number; lastRun?: number; lastError?: string; lastMessage?: string;
+  known: string[]; seeded?: boolean; lastCheck?: number; lastRun?: number; lastError?: string; lastMessage?: string;
   refreshToken?: string; pendingState?: string; pendingAt?: number };
 
 const SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
@@ -56,6 +56,13 @@ export class GmailWatch {
     this.timer.unref();
   }
   stop() { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
+  redact(value: string) {
+    let out = value;
+    for (const secret of [this.state.refreshToken, this.access?.token]) {
+      if (secret) out = out.split(secret).join("[redacted]");
+    }
+    return out;
+  }
   private status(): GmailWatchLog["status"] {
     if (!this.credentials()) return "needs_credentials";
     if (!this.state.refreshToken) return "needs_sign_in";
@@ -86,7 +93,7 @@ export class GmailWatch {
     const credentials = this.credentials();
     if (!credentials) throw Error("Add the Google Workspace connection with its OAuth client first. The Gmail check uses the same client.");
     this.state.pendingState = randomBytes(16).toString("hex"); this.state.pendingAt = Date.now();
-    void this.persist();
+    void this.persist().catch(() => {});
     const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     url.searchParams.set("client_id", credentials.clientId);
     url.searchParams.set("redirect_uri", this.redirect);
@@ -99,7 +106,9 @@ export class GmailWatch {
   }
   async finish(code: unknown, state: unknown) {
     if (typeof code !== "string" || !code || code.length > 4000 || typeof state !== "string") throw Error("Invalid Google sign-in reply");
-    if (!this.state.pendingState || state !== this.state.pendingState) throw Error("This Google sign-in was not started by the app");
+    const expected = this.state.pendingState || "";
+    const match = expected.length > 0 && expected.length === state.length && timingSafeEqual(Buffer.from(expected), Buffer.from(state));
+    if (!match) throw Error("This Google sign-in was not started by the app");
     if (!this.state.pendingAt || Date.now() - this.state.pendingAt > 900000) throw Error("The Google sign-in expired. Start it again.");
     const credentials = this.credentials();
     if (!credentials) throw Error("The Google Workspace OAuth client is missing");
@@ -109,11 +118,11 @@ export class GmailWatch {
     const data: any = await reply.json().catch(() => ({}));
     if (!reply.ok || typeof data.refresh_token !== "string" || !data.refresh_token) throw Error("Google did not return a lasting sign-in. Remove the app from your Google account, then connect again.");
     this.state.refreshToken = data.refresh_token; this.state.pendingState = undefined; this.state.pendingAt = undefined;
-    this.state.lastError = undefined; this.state.known = []; this.access = undefined;
+    this.state.lastError = undefined; this.state.known = []; this.state.seeded = false; this.access = undefined;
     await this.persist(); return this.view();
   }
   async disconnect() {
-    this.state.refreshToken = undefined; this.state.known = []; this.state.lastError = undefined; this.access = undefined;
+    this.state.refreshToken = undefined; this.state.known = []; this.state.seeded = false; this.state.lastError = undefined; this.access = undefined;
     await this.persist(); return this.view();
   }
   private async token() {
@@ -135,9 +144,24 @@ export class GmailWatch {
     if (this.state.keywords.length) parts.push("(" + this.state.keywords.map(word => "subject:" + word).join(" OR ") + ")");
     return parts.join(" ");
   }
+  private static senderAddress(fromHeader: string): string {
+    const bracket = fromHeader.match(/<([^<>\s]+@[^<>\s]+)>/);
+    if (bracket?.[1]) return bracket[1].toLowerCase();
+    const bare = fromHeader.match(/[^\s<>,"']+@[^\s<>,"']+/);
+    return (bare?.[0] || "").toLowerCase();
+  }
   private matches(message: GmailMessage) {
-    const from = message.from.toLowerCase(), body = (message.subject + " " + message.snippet).toLowerCase();
-    if (this.state.senders.length && !this.state.senders.some(sender => from.includes(sender))) return false;
+    const addr = GmailWatch.senderAddress(message.from);
+    const body = (message.subject + " " + message.snippet).toLowerCase();
+    if (this.state.senders.length) {
+      const ok = this.state.senders.some(sender => {
+        if (!addr) return false;
+        if (sender.startsWith("@")) return addr.endsWith(sender);
+        if (sender.includes("@")) return addr === sender;
+        return addr === sender || addr.endsWith("@" + sender) || addr.endsWith("." + sender);
+      });
+      if (!ok) return false;
+    }
     if (this.state.keywords.length && !this.state.keywords.some(word => body.includes(word))) return false;
     return true;
   }
@@ -155,9 +179,10 @@ export class GmailWatch {
       if (!reply.ok) throw Error("Gmail did not answer the check. It will try again later.");
       const list: any = await reply.json().catch(() => ({}));
       const ids: string[] = (Array.isArray(list.messages) ? list.messages : []).map((item: any) => item?.id).filter((id: any) => typeof id === "string");
-      const seeded = this.state.known.length > 0;
+      const seeded = this.state.seeded === true || this.state.known.length > 0;
       const fresh = ids.filter(id => !this.state.known.includes(id)).slice(0, 5);
       this.state.known = [...ids, ...this.state.known.filter(id => !ids.includes(id))].slice(0, 200);
+      this.state.seeded = true;
       this.state.lastCheck = Date.now(); this.state.lastError = undefined;
       let delivered = 0;
       for (const id of fresh) {

@@ -210,9 +210,7 @@ public class FeatureSmokeTest {
             activity = instrumentation.startActivitySync(new Intent(context, BotsActivity.class).putExtra("botId", bot.getString("id")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             View message = await(15000, "Press this message.");
             assertNotNull("The sent message is not in the chat", message);
-            boolean[] handled = {true};
-            instrumentation.runOnMainSync(() -> handled[0] = message.performLongClick());
-            assertFalse("A long press must not open a reaction popup", handled[0]);
+            assertTrue("Message text must be selectable on long press", message instanceof TextView && ((TextView) message).isTextSelectable());
         } finally {
             api.request("DELETE", "/bots/" + bot.getString("id"), null);
         }

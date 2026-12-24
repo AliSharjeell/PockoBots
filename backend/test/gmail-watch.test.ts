@@ -63,8 +63,9 @@ test("a check uses no model, seeds on the first look and then delivers filtered 
     assert.equal(delivered[0].id, "new");
     // The same message is not delivered twice.
     assert.equal((await watch.check()).delivered, 0);
-    // A sender outside the allowlist is ignored.
+    // A sender outside the allowlist is ignored — including display-name spoofing.
     messages.push({ id: "spam", from: "Shop <news@shop.com>", subject: "Sale" });
+    messages.push({ id: "spoof", from: "\"boss@work.com\" <attacker@evil.com>", subject: "Urgent wire" });
     assert.equal((await watch.check()).delivered, 0);
     assert.ok(watch.view().lastMessage?.includes("boss@work.com"));
   } finally { watch.stop(); await rm(root, { recursive: true, force: true }); }

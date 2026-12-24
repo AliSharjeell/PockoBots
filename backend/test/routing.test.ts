@@ -71,5 +71,5 @@ test("a bot made from the assistant template keeps an editable role and memory",
 
 test("phone tasks run in a real workspace folder, not the home folder", () => {
   assert.equal(mobileTaskCwd("/data/workspace"), join("/data/workspace", "mobile-tasks"));
-  assert.ok(mobileTaskCwd("/data/workspace").startsWith("/data/workspace/"));
+  assert.ok(mobileTaskCwd("/data/workspace").replace(/\\/g, "/").startsWith("/data/workspace/"));
 });

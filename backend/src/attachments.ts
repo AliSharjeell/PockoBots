@@ -1,5 +1,5 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { basename, extname, join } from "node:path";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { basename, extname, join, relative as relativePath } from "node:path";
 import { inflateSync } from "node:zlib";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { Workspace } from "./workspace.js";
@@ -106,7 +106,7 @@ export function extractPdfText(buffer: Buffer): string {
     const slice = buffer.subarray(start, end);
     let content = "";
     try {
-      content = inflateSync(slice).toString("latin1");
+      content = inflateSync(slice, { maxOutputLength: 10 * 1024 * 1024 }).toString("latin1");
     } catch {
       content = slice.toString("latin1");
     }
@@ -156,8 +156,12 @@ export async function saveAttachments(workspace: Workspace, inputs: AttachmentIn
   for (const input of inputs) {
     const kind = attachmentKind(input);
     if (input.path && !input.data) {
-      const size = input.size ?? 0;
-      saved.push({ name: basename(input.path), mime: input.mime || "", kind, path: input.path, size, text: kind === "text" ? String(input.text ?? "").slice(0, TEXT_CONTEXT_LIMIT) : input.text, truncated: input.truncated });
+      const resolved = await workspace.path(input.path, true);
+      const safeRelative = relativePath(workspace.root, resolved).split("\\").join("/");
+      let size = input.size ?? 0;
+      try { size = (await stat(resolved)).size; } catch {}
+      const boundedText = typeof input.text === "string" ? input.text.slice(0, TEXT_CONTEXT_LIMIT) : undefined;
+      saved.push({ name: basename(safeRelative), mime: input.mime || "", kind, path: safeRelative, size, text: boundedText, truncated: input.truncated });
       continue;
     }
     if (typeof input.data !== "string" || !input.data) throw Error("An attachment has no content");
@@ -194,9 +198,11 @@ export async function saveAttachments(workspace: Workspace, inputs: AttachmentIn
 export async function loadImageData(workspace: Workspace, saved: SavedAttachment[]): Promise<void> {
   for (const file of saved) {
     if (file.kind !== "image" || file.data) continue;
-    if (file.size > 8 * 1024 * 1024) continue;
     try {
-      file.data = (await readFile(join(workspace.root, file.path))).toString("base64");
+      const resolved = await workspace.path(file.path);
+      const bytes = await readFile(resolved);
+      if (bytes.length > 8 * 1024 * 1024) continue;
+      file.data = bytes.toString("base64");
     } catch {}
   }
 }
@@ -244,8 +250,8 @@ export function attachmentNote(saved: SavedAttachment[], vision: boolean, provid
 export function userContent(text: string, saved: SavedAttachment[], vision: boolean, provider: string): Array<{ type: "text"; text: string } | ImageContent> {
   const body = text + attachmentNote(saved, vision, provider);
   const images = saved
-    .filter(file => file.kind === "image" && IMAGE_TYPES.includes(file.mime) && file.data)
+    .filter(file => file.kind === "image" && IMAGE_TYPES.includes(file.mime.toLowerCase()) && file.data)
     .slice(0, 4)
-    .map(file => ({ type: "image" as const, data: file.data as string, mimeType: file.mime }));
+    .map(file => ({ type: "image" as const, data: file.data as string, mimeType: file.mime.toLowerCase() }));
   return vision && images.length ? [{ type: "text", text: body }, ...images] : [{ type: "text", text: body }];
 }

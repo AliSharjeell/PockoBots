@@ -23,7 +23,7 @@ object VoicePlan {
 
     private val FRENCH_WORDS = setOf(
         "le", "la", "les", "un", "une", "des", "et", "est", "pour", "avec", "vous", "nous",
-        "je", "tu", "il", "elle", "on", "ce", "cette", "dans", "sur", "pas", "que", "qui",
+        "je", "tu", "il", "elle", "ce", "cette", "dans", "sur", "pas", "que", "qui",
         "bonjour", "merci", "oui", "non", "aujourd", "hui", "fichier", "projet", "ecran",
         "écran", "demain", "tres", "très", "bien", "tout", "aussi", "mais", "votre", "notre"
     )

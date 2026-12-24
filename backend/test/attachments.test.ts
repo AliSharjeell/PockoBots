@@ -139,3 +139,17 @@ test("a file kind is read from its name when the app did not say", () => {
   assert.equal(attachmentKind({ name: "clip.mp4" }), "video");
   assert.equal(attachmentKind({ name: "voice.ogg", mime: "audio/ogg" }), "audio");
 });
+
+test("path traversal in attachment paths is rejected", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pocko-attach-"));
+  const workspace = new Workspace(root);
+  await workspace.init();
+  try {
+    await assert.rejects(
+      saveAttachments(workspace, [{ name: "leak.png", mime: "image/png", kind: "image", path: "../../settings.json" }]),
+      /outside workspace/i,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

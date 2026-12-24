@@ -116,23 +116,68 @@ export class Bots {
     for (const bot of this.records) { try { const summary = this.sessions.summaryOf(bot.sessionId); if (summary) value[bot.id] = summary; } catch {} }
     return value;
   }
-  /** Restores a backup document and says what it restored. */
-  async restore(body: any) {
+  /** Restores a backup document: shared memory, existing and missing bots, summaries, and optional settings. */
+  async restore(body: any, restoreSettings?: (settings: Record<string, any>, includeKeys: boolean) => Promise<boolean>) {
     const backup = readBackup(body);
-    this.sharedMemory = backup.sharedMemory;
+    this.sharedMemory = trimMemory(this.redact(backup.sharedMemory), SHARED_MEMORY_LIMIT);
+    let restoredBots = 0, restoredMemories = 0, restoredSummaries = 0;
+    const validKind = (k: unknown): Bot["kind"] => (k === "unified" || k === "coding" || k === "phone" || k === "browser") ? k : "unified";
+    const validEffort = (e: unknown): Effort | undefined => (e === "low" || e === "medium" || e === "high" || e === "xhigh" || e === "max") ? e : undefined;
     for (const bot of backup.bots) {
-      const existing = this.records.find(record => record.id === bot.id);
-      if (existing) { Object.assign(existing, { name: bot.name ?? existing.name, memory: typeof bot.memory === "string" ? bot.memory : existing.memory, model: bot.model ?? existing.model, systemPrompt: bot.systemPrompt ?? existing.systemPrompt, isolatedMemory: bot.isolatedMemory === true }); }
+      const name = typeof bot.name === "string" && bot.name.trim() ? bot.name.trim().slice(0, 60) : "";
+      if (!name) continue;
+      const memory = typeof bot.memory === "string" ? trimMemory(this.redact(bot.memory), BOT_MEMORY_LIMIT) : "";
+      const model = typeof bot.model === "string" ? bot.model.trim().slice(0, 200) : "";
+      const systemPrompt = typeof bot.systemPrompt === "string" ? this.redact(bot.systemPrompt).slice(0, 4000) : "";
+      const personality = typeof bot.personality === "string" ? this.redact(bot.personality).slice(0, 400) : "";
+      const role = typeof bot.role === "string" ? bot.role.slice(0, 8000) : "";
+      const avatar = typeof bot.avatar === "string" && bot.avatar.trim() ? bot.avatar.trim().slice(0, 40) : "bot";
+      const accent = typeof bot.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(bot.accent) ? bot.accent : "#3B76FF";
+      let target = this.records.find(record => record.id === bot.id);
+      if (target) {
+        if (this.jobs.some(j => j.botId === target!.id && ["running", "arming", "waiting"].includes(j.status))) continue;
+        Object.assign(target, {
+          name, avatar, accent, personality: personality || target.personality, role: role || target.role,
+          memory: typeof bot.memory === "string" ? memory : target.memory,
+          model, systemPrompt, isolatedMemory: bot.isolatedMemory === true,
+          ...(validEffort(bot.effort) ? { effort: validEffort(bot.effort) } : {}),
+        });
+        restoredBots++;
+      } else if (this.records.length < 12) {
+        const session = await this.sessions.create();
+        target = {
+          id: typeof bot.id === "string" && bot.id.trim() ? bot.id.trim().slice(0, 80) : randomUUID(),
+          name, avatar, accent, personality, role, memory, kind: validKind(bot.kind), projectId: "",
+          sessionId: session.id, enabled: true, effort: validEffort(bot.effort), allowShell: true, allowUrgent: true,
+          connectors: [], intervalMinutes: 0, heartbeat: "", nextWake: Date.now(), dailyLimit: 0, day: "", runs: 0,
+          created: Date.now(), lastReadMessageId: "", isolatedMemory: bot.isolatedMemory === true, model, systemPrompt,
+        };
+        this.records.push(target);
+        restoredBots++;
+      }
+      if (target) {
+        if (memory.trim()) restoredMemories++;
+        const summary = backup.summaries[target.id];
+        if (typeof summary === "string" && summary.trim()) {
+          await this.sessions.setSummary(target.sessionId, this.redact(summary));
+          restoredSummaries++;
+        }
+      }
+    }
+    let restoredSettings = false;
+    if (restoreSettings && backup.settings && Object.keys(backup.settings).length) {
+      restoredSettings = await restoreSettings(backup.settings, backup.includesKeys);
     }
     await this.changed();
-    return { message: restoreSummary(backup), bots: backup.bots.length };
+    const message = `Restored ${restoredBots} bots, ${restoredMemories} bot memories, ${restoredSummaries} summaries${restoredSettings ? ", settings" : ""} and the shared memory.`;
+    return { message, bots: restoredBots, memories: restoredMemories, summaries: restoredSummaries, settings: restoredSettings };
   }
   /** Makes the short summary that stands in for the older part of this bot's conversation. */
-  async summarize(id: string) { const bot = this.get(id); const summary = await this.sessions.summarize(bot.sessionId); await this.changed(); return summary; }
+  async summarize(id: string) { const bot = this.get(id); const summary = await this.sessions.summarize(bot.sessionId, bot.model); await this.changed(); return summary; }
   /** How full this bot's conversation is. */
   context(id: string) {
     const empty = { tokens: 0, max: DEFAULT_CONTEXT, label: contextLabel(0, DEFAULT_CONTEXT), summarized: false, summarizeError: "" };
-    try { return this.sessions.context(this.get(id).sessionId); } catch { return empty; }
+    try { const bot = this.get(id); return this.sessions.context(bot.sessionId, bot.model); } catch { return empty; }
   }
   /** The shared memory every bot can read. */
   sharedMemoryText() { return this.sharedMemory; }

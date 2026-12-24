@@ -168,15 +168,19 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         });
         screenshot=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{
             if(ScreenshotPlan.afterConsent(result.getResultCode(),result.getData()!=null)!=ScreenshotPlan.CAPTURING){Toast.makeText(this,ScreenshotPlan.MESSAGE_DENIED,Toast.LENGTH_LONG).show();return;}
-            if(Build.VERSION.SDK_INT>=34)startForegroundService(new Intent(this,ScreenCaptureService.class));
-            ScreenGrabber.capture(this,result.getResultCode(),result.getData(),bitmap->{
-                if(Build.VERSION.SDK_INT>=34)stopService(new Intent(this,ScreenCaptureService.class));
-                PendingAttachment picture=bitmap==null?null:FileAttachments.fromBitmap(bitmap,"screenshot");
-                if(bitmap!=null)bitmap.recycle();
-                if(picture==null){Toast.makeText(this,ScreenshotPlan.MESSAGE_FAILED,Toast.LENGTH_LONG).show();return;}
-                pendingAttachments.add(picture);renderAttachmentChips();updateComposerAction();
-                Toast.makeText(this,"Screenshot attached",Toast.LENGTH_SHORT).show();
-            });
+            ScreenCaptureService.startAndThen(this,()->ScreenGrabber.capture(this,result.getResultCode(),result.getData(),bitmap->{
+                ScreenCaptureService.stop(this);
+                if(bitmap==null){Toast.makeText(this,ScreenshotPlan.MESSAGE_FAILED,Toast.LENGTH_LONG).show();return;}
+                io.execute(()->{
+                    PendingAttachment picture;
+                    try{picture=FileAttachments.fromBitmap(bitmap,"screenshot");}finally{bitmap.recycle();}
+                    main.post(()->{
+                        if(picture==null){Toast.makeText(this,ScreenshotPlan.MESSAGE_FAILED,Toast.LENGTH_LONG).show();return;}
+                        pendingAttachments.add(picture);renderAttachmentChips();updateComposerAction();
+                        Toast.makeText(this,"Screenshot attached",Toast.LENGTH_SHORT).show();
+                    });
+                });
+            }));
         });
         super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}
         // The assistant button opens the floating bot and not this screen, which is the last resort.
@@ -310,12 +314,16 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             request("PUT","/bots/"+selected+"/memory",json("text",text),saved->{refresh(false);if(tell)Toast.makeText(this,"Bot memory saved",Toast.LENGTH_SHORT).show();});
         }
     }
-    /** Reads a whole stream as text, on every Android version this app supports. */
+    /** Reads a stream as UTF-8 text up to 10 MB, on every Android version this app supports. */
     private static String readAll(java.io.InputStream stream)throws java.io.IOException{
         if(stream==null)return "";
         java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
-        byte[] buffer=new byte[8192];int count;
-        while((count=stream.read(buffer))!=-1)out.write(buffer,0,count);
+        byte[] buffer=new byte[8192];int count,total=0;
+        while((count=stream.read(buffer))!=-1){
+            total+=count;
+            if(total>10*1024*1024)throw new java.io.IOException("File is larger than 10 MB");
+            out.write(buffer,0,count);
+        }
         return new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
     }
     /** One JSON file with the bots, the settings and the memories. */
@@ -411,18 +419,17 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         try{screenshot.launch(ScreenGrabber.requestIntent(this));}
         catch(Exception error){Toast.makeText(this,"This phone does not allow screenshots",Toast.LENGTH_LONG).show();}
     }
-    /** The name every bot calls the owner: the respectful default, or the owner's own choice. */
+    /** Optional name or title bots use to address the owner. */
     void askOwnerName(){
         JSONObject settings=state==null?null:state.optJSONObject("settings");
         String current=settings==null?"":settings.optString("addressAs","");
         LinearLayout form=column();form.setPadding(dp(16),dp(8),dp(16),0);
-        TextView who=text("he calls you: سيدي / sir",15);form.addView(who);
-        EditText input=field(form,"سيدي / sir",current,false);
-        TextView hint=muted("If you want him to call you by another name, write it here / إذا أردت أن يناديك باسم آخر اكتبه هنا",12);
+        EditText input=field(form,"Preferred name (optional)",current,false);
+        TextView hint=muted("Leave blank for default neutral address, or enter a name or title you want bots to use.",12);
         hint.setPadding(dp(2),0,dp(2),dp(6));form.addView(hint);
-        new AlertDialog.Builder(this).setTitle("he calls you").setView(form).setPositiveButton("Save",(dialog,which)->{
+        new AlertDialog.Builder(this).setTitle("Your name").setView(form).setPositiveButton("Save",(dialog,which)->{
             String chosen=input.getText().toString().trim();
-            request("PUT","/settings",json("addressAs",chosen),saved->{state.put("settings",saved);refresh(false);Toast.makeText(this,chosen.isEmpty()?"He calls you سيدي / sir":"He calls you "+chosen,Toast.LENGTH_SHORT).show();});
+            request("PUT","/settings",json("addressAs",chosen),saved->{state.put("settings",saved);refresh(false);Toast.makeText(this,chosen.isEmpty()?"Cleared preferred name":"Saved: "+chosen,Toast.LENGTH_SHORT).show();});
         }).setNegativeButton("Cancel",null).show();
     }
     private void chatOptions(View anchor){
@@ -1062,7 +1069,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     }
 
     private void handleComposerAction(){
-        if(chatBusy&&composer!=null&&composer.getText().toString().trim().isEmpty()){if(currentJob!=null)request("POST","/bots/"+selected+"/jobs/"+currentJob.optString("id")+"/cancel",json(),value->refresh(false));}else send();
+        if(chatBusy&&composer!=null&&composer.getText().toString().trim().isEmpty()&&pendingAttachments.isEmpty()){if(currentJob!=null)request("POST","/bots/"+selected+"/jobs/"+currentJob.optString("id")+"/cancel",json(),value->refresh(false));}else send();
     }
     private void markChatRead(){
         if(!visible||!screen.equals("Chat")||selected.isEmpty()||detail==null||!follow||!pendingRead.isEmpty())return;
@@ -1206,12 +1213,12 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         role.setMinLines(3);
         role.setGravity(Gravity.TOP);
         role.setHint("What should this bot help you with?");
-        EditText custom=field(form,"Custom instructions / تعليمات خاصة",create?"":bot.optString("systemPrompt",""),false);
+        EditText custom=field(form,"Custom instructions",create?"":bot.optString("systemPrompt",""),false);
         custom.setSingleLine(false);custom.setMinLines(2);custom.setGravity(Gravity.TOP);
-        TextView customHint=muted("Added after the built-in instructions, before memory. / تُضاف بعد التعليمات الأساسية وقبل الذاكرة.",12);customHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(customHint);
+        TextView customHint=muted("Added after the built-in instructions, before memory.",12);customHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(customHint);
         // Shared memory: on by default, so every bot knows what the others were told.
         CheckBox sharedMemorySwitch=new CheckBox(this);sharedMemorySwitch.setText("Shared memory");sharedMemorySwitch.setTextColor(AgentStyle.TEXT);sharedMemorySwitch.setChecked(!(bot!=null&&bot.optBoolean("isolatedMemory",false)));form.addView(sharedMemorySwitch);
-        TextView sharedHint=muted("He remembers what all your bots know. Turn it off to keep his memory private to this bot. / يتذكّر ما تعرفه كل بوتاتك. أطفئه ليبقى تذكّره خاصّا بهذا البوت.",12);sharedHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(sharedHint);
+        TextView sharedHint=muted("Shares facts across all bots. Turn it off to keep this bot's memory private.",12);sharedHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(sharedHint);
 
         if(create){
             form.addView(text("Start from a template",13));

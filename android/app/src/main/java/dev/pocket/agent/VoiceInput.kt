@@ -9,6 +9,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One spoken message, through the phone's own speech recognizer.
@@ -27,8 +28,9 @@ object VoiceInput {
     const val MESSAGE_DENIED = "Microphone permission is needed for speech. Allow it in Android app settings."
     const val MESSAGE_NOT_HEARD = "I did not hear that. Press the microphone and try again."
 
+    private val handler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
-    private var answered = false
+    private var timeoutTask: Runnable? = null
 
     /** Whether the phone has a recognizer at all. */
     @JvmStatic
@@ -50,20 +52,16 @@ object VoiceInput {
             return
         }
         release()
-        answered = false
-        val handler = Handler(Looper.getMainLooper())
-        var instance: SpeechRecognizer? = null
-        try {
-            instance = SpeechRecognizer.createSpeechRecognizer(context)
+        val answered = AtomicBoolean(false)
+        val speech = try {
+            SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
         } catch (error: Exception) {
             done.onHeard(null, MESSAGE_UNAVAILABLE)
             return
         }
-        val speech = instance
         recognizer = speech
         val finish: (String?, String?) -> Unit = { text, error ->
-            if (!answered) {
-                answered = true
+            if (answered.compareAndSet(false, true)) {
                 release()
                 handler.post { done.onHeard(text, error) }
             }
@@ -89,12 +87,10 @@ object VoiceInput {
                 if (text.isNullOrEmpty()) finish(null, MESSAGE_NOT_HEARD) else finish(text, null)
             }
         })
+        val chosenLanguage = language.trim().ifEmpty { VoicePlan.recognizerLanguage(Locale.getDefault().language) }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(
-                RecognizerIntent.EXTRA_LANGUAGE,
-                VoicePlan.recognizerLanguage(Locale.getDefault().language)
-            )
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, chosenLanguage)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         try {
@@ -104,12 +100,16 @@ object VoiceInput {
             return
         }
         // A recognizer that never answers must not keep the button dead.
-        handler.postDelayed({ finish(null, MESSAGE_NOT_HEARD) }, 30000)
+        val timeout = Runnable { finish(null, MESSAGE_NOT_HEARD) }
+        timeoutTask = timeout
+        handler.postDelayed(timeout, 30000)
     }
 
-    /** Releases the recognizer, after the one answer or when the owner leaves. */
+    /** Releases the recognizer and cancels any pending timeout. */
     @JvmStatic
     fun release() {
+        timeoutTask?.let { handler.removeCallbacks(it) }
+        timeoutTask = null
         val current = recognizer ?: return
         recognizer = null
         try { current.cancel() } catch (ignored: Exception) {}

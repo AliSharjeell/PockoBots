@@ -6,8 +6,8 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.media.ImageReader
+import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.atomic.AtomicBoolean
@@ -51,17 +51,7 @@ object ScreenGrabber {
         val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         val handler = Handler(Looper.getMainLooper())
         val finished = AtomicBoolean(false)
-        val virtual = try {
-            projection.createVirtualDisplay(
-                "pockobots-screenshot", width, height, metrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, handler
-            )
-        } catch (error: Exception) {
-            try { projection.stop() } catch (ignored: Exception) {}
-            try { reader.close() } catch (ignored: Exception) {}
-            done.onCaptured(null)
-            return
-        }
+        var virtual: android.hardware.display.VirtualDisplay? = null
 
         val finish: (Bitmap?) -> Unit = { bitmap ->
             try { virtual?.release() } catch (ignored: Exception) {}
@@ -70,10 +60,22 @@ object ScreenGrabber {
             handler.post { done.onCaptured(bitmap) }
         }
 
-        if (Build.VERSION.SDK_INT >= 29) {
-            projection.registerCallback(object : android.media.projection.MediaProjection.Callback() {
-                override fun onStop() {}
-            }, handler)
+        // Android 14+ (targetSdk 34+) requires registering a MediaProjection.Callback BEFORE
+        // createVirtualDisplay(), otherwise createVirtualDisplay throws IllegalStateException.
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (finished.compareAndSet(false, true)) finish(null)
+            }
+        }, handler)
+
+        virtual = try {
+            projection.createVirtualDisplay(
+                "pockobots-screenshot", width, height, metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, handler
+            )
+        } catch (error: Exception) {
+            if (finished.compareAndSet(false, true)) finish(null)
+            return
         }
 
         reader.setOnImageAvailableListener({ source ->

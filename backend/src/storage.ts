@@ -59,20 +59,20 @@ export type Settings = {
   vision?: boolean;
   /** Choose the model and effort by rule: cheap for routines, strong for coding, vision for images. */
   autoRoute?: boolean;
-  /** The name a bot calls the owner. Empty means "سيدي" in Arabic and "sir" in English. */
+  /** Optional name or title bots use to address the owner. Empty means default neutral address. */
   addressAs?: string;
 };
 
 /**
- * How every bot speaks to the owner.
+ * Optional owner-preferred form of address.
  *
- * The owner is addressed with respect, "سيدي" in Arabic and "sir" in English, unless the owner
- * wrote another name in Settings. The line is one sentence, so every provider reads it the same way.
+ * Returns an empty string when unset so bots speak naturally unless the owner explicitly
+ * configured a preferred name or title in Settings.
  */
 export function ownerAddressLine(addressAs?: string): string {
-  const name = String(addressAs ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 60);
-  if (!name) return 'Address the owner as "سيدي" in Arabic and "sir" in English. Never address the owner by a bare first name or informally.';
-  return `Address the owner as "${name.replace(/["`]/g, "")}", and as "سيدي" in Arabic and "sir" in English. Never address the owner by a bare first name or informally.`;
+  const name = String(addressAs ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 60).replace(/["`]/g, "");
+  if (!name) return "";
+  return `Address the owner as "${name}".`;
 }
 export const defaults: Settings = {
   provider: "openai",

@@ -1,8 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MAX_ATTEMPTS, addStep, interruptAll, resumePlan, resumePrompt, withRetries } from "../src/resilience.js";
 import { BACKUP_VERSION, backupDocument, readBackup, restoreSummary } from "../src/backup.js";
 import { ensureFolders, setupLine } from "../src/setup.js";
+import { Bots } from "../src/bots.js";
+import { Store, defaults } from "../src/storage.js";
+import { Workspace } from "../src/workspace.js";
+import { Sessions } from "../src/sessions.js";
+import { Processes } from "../src/processes.js";
 
 test("a checkpoint is saved with its steps and resumes only the rest", () => {
   let checkpoint: any = { id: "c1", botId: "b1", text: "Fix the build", steps: [], status: "running", at: 1 };
@@ -75,4 +83,45 @@ test("the first-run setup makes the folders once and stops after three tries", a
   assert.equal(attempts, MAX_ATTEMPTS);
   assert.deepEqual(failed.failed, ["Workspace"]);
   assert.match(setupLine(failed), /could not be made/);
+});
+
+test("restoring a backup onto a fresh install recreates bots, memories, summaries and settings", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pocko-restore-"));
+  const store = new Store(join(root, "state"));
+  await store.init();
+  const workspace = new Workspace(join(root, "workspace"));
+  await workspace.init();
+  const sessions = new Sessions(store, workspace, new Processes(() => {}), () => defaults, () => {});
+  await sessions.init();
+  const bots = new Bots(
+    store, { workspace: async () => workspace, list: () => [] } as any, sessions,
+    { anyBusy: () => false } as any,
+    { list: () => [], require: () => {}, tools: async () => [] } as any,
+    () => {}, (t: string) => t
+  );
+  await bots.init();
+  try {
+    const doc = backupDocument({
+      bots: [{ id: "b-fresh", name: "Researcher", role: "Research topics", memory: "Prefers bullet points", model: "gpt-4.1", isolatedMemory: false }],
+      settings: { model: "gpt-4.1", addressAs: "Ali" },
+      sharedMemory: "Shared note",
+      summaries: { "b-fresh": "Earlier summary" },
+    });
+    let restoredSettingsArg: any = null;
+    const result = await bots.restore(doc, async (s) => { restoredSettingsArg = s; return true; });
+    assert.equal(result.bots, 1);
+    assert.equal(result.memories, 1);
+    assert.equal(result.summaries, 1);
+    assert.equal(result.settings, true);
+    assert.equal(restoredSettingsArg.addressAs, "Ali");
+    const restored = bots.get("b-fresh");
+    assert.equal(restored.name, "Researcher");
+    assert.equal(restored.memory, "Prefers bullet points");
+    assert.equal(bots.sharedMemoryText(), "Shared note");
+    assert.equal(sessions.summaryOf(restored.sessionId), "Earlier summary");
+  } finally {
+    await bots.close();
+    sessions.stopAll();
+    await rm(root, { recursive: true, force: true });
+  }
 });

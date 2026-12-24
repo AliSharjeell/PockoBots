@@ -112,7 +112,8 @@ test("a summary replaces the sent history and a failed summary keeps it", async 
 
   setAnswer("The owner chose the blue theme.");
   const summary = await bots.summarize(bot.id);
-  assert.match(summary, /blue theme/);
+  assert.equal(summary, "The owner chose the blue theme.");
+  assert.deepEqual(seen[1].tools, [], "summarization must run with zero tools");
   const context = bots.context(bot.id);
   assert.equal(context.summarized, true);
 

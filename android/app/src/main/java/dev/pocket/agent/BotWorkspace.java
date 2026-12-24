@@ -113,17 +113,13 @@ final class BotWorkspace {
     }
     private void settingsHome(){
         LinearLayout content=scrolling();
-        // The owner is called sir in English and سيدي in Arabic, or by the name written here.
-        settingsRow(content,"he calls you: سيدي / sir","Set the name he uses for you",app::askOwnerName,R.drawable.lucide_volume_2);
-        // One file with everything, and a restore from one.
-        settingsRow(content,"Export backup","Bots, settings, memories and summaries in one file",app::exportBackup,R.drawable.lucide_external_link);
-        settingsRow(content,"Import backup","Restore from a backup file",app::importBackup,R.drawable.lucide_external_link);
-        // The bot's own notes, and the memory every bot shares.
-        settingsRow(content,"Memory","Your bot's notes and the shared memory",()->app.showSettingsPage("Memory"),R.drawable.lucide_layers);
-        // Language, rate and mute for the voice that reads a reply aloud.
-        settingsRow(content,"Voice","Language, voice, speech rate and mute",app::askVoiceSettings,R.drawable.lucide_volume_2);
         settingsRow(content,"Bring your own subscription","Install and sign in to a vendor CLI",()->app.showSettingsPage("Subscriptions"),R.drawable.lucide_store);
         settingsRow(content,"Bring your own key","Choose your model connection",()->app.showSettingsPage("BYOK"),R.drawable.lucide_key_round);
+        settingsRow(content,"Memory","Your bot's notes and the shared memory",()->app.showSettingsPage("Memory"),R.drawable.lucide_layers);
+        settingsRow(content,"Voice","Language, voice, speech rate and mute",app::askVoiceSettings,R.drawable.lucide_volume_2);
+        settingsRow(content,"Your name","Optional name bots use to address you",app::askOwnerName,R.drawable.lucide_settings_2);
+        settingsRow(content,"Export backup","Bots, settings, memories and summaries in one file",app::exportBackup,R.drawable.lucide_external_link);
+        settingsRow(content,"Import backup","Restore from a backup file",app::importBackup,R.drawable.lucide_external_link);
         settingsRow(content,"Connect a device","Pair a phone, a computer or a browser",()->app.showSettingsPage("Connect"),R.drawable.lucide_link);
         settingsRow(content,"Permissions & background","Review access and Android permissions",()->app.showSettingsPage("Permissions"),R.drawable.lucide_shield_check);
         if(!app.getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))app.button(content,"Continue to Home",app::completeSetup,true);

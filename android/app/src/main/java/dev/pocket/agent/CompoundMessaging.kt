@@ -213,9 +213,9 @@ object CompoundMessaging {
         }
         bubbleFrame.setOnClickListener(showReactionBar)
         bubbleLayout.setOnClickListener(showReactionBar)
+        // Enable native Android text selection & copy on long press; reactions open on tap.
+        messageText.setTextIsSelectable(true)
         messageText.setOnClickListener(showReactionBar)
-        // A long press selects and copies the text, which is what Android does by default.
-        messageText.isLongClickable=false
 
         contentCol.addView(bubbleFrame)
         row.addView(contentCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
