@@ -93,11 +93,8 @@ object CompoundMessaging {
             val avatarSize = dp(ctx, 32)
             if (isLastInGroup) {
                 if (botAvatar.startsWith("bloub:")) {
-                    val parts = botAvatar.split(":")
                     val bloub = BloubView(ctx).apply {
-                        if (parts.size > 1) shapeId = parts[1]
-                        colorHex = botAccent
-                        if (parts.size > 2) expressionId = parts[2]
+                        applyAvatarSpec(botAvatar, botAccent)
                     }
                     avatarSlot.addView(bloub, FrameLayout.LayoutParams(avatarSize, avatarSize))
                 } else {

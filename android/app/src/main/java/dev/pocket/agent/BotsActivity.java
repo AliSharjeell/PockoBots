@@ -6,6 +6,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
@@ -1226,62 +1227,208 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
         AgentSheet sheet=new AgentSheet(this,create?"Create a bot":"Bot profile");
         LinearLayout form=sheet.content;
-        EditText name=field(form,"Name",create?"":bot.optString("name"),false);
-        final boolean[] appearanceChanged={false};
+        final boolean[] appearanceChanged={create};
 
-        final String[] selectedShape={"cercle"};
-        final String[] selectedColor={create?"#3b93f0":bot.optString("accent","#3b93f0")};
-        final String[] selectedExpression={"neutre"};
+        final String[] selectedShape={create?"cat":"cercle"};
+        final String[] selectedColor={create?"#ff6a1a":bot.optString("accent","#3b82f6")};
+        final String[] selectedExpression={create?"heureux":"neutre"};
+        final String[] selectedMaterial={create?"fluffy":"flat"};
+        final int[] selectedDepth={7};
 
         if(!create&&bot.optString("avatar").startsWith("bloub:")){
             String[] parts=bot.optString("avatar").split(":");
-            if(parts.length>1)selectedShape[0]=parts[1];
-            if(parts.length>2)selectedExpression[0]=parts[2];
-            selectedColor[0]=bot.optString("accent","#3b93f0");
+            if(parts.length>1&&!parts[1].isEmpty())selectedShape[0]=parts[1];
+            if(parts.length>2&&!parts[2].isEmpty())selectedExpression[0]=parts[2];
+            if(parts.length>3&&!parts[3].isEmpty())selectedMaterial[0]=parts[3];
+            if(parts.length>4){try{selectedDepth[0]=Math.max(0,Math.min(14,Integer.parseInt(parts[4])));}catch(Exception ignored){}}
+            selectedColor[0]=bot.optString("accent","#3b82f6");
         }
 
-        // Live Hero Avatar Preview
+        // Live Hero Avatar Preview Stage + Randomize button (BuaBot style)
         FrameLayout previewBox=new FrameLayout(this);
-        previewBox.setPadding(0,dp(4),0,dp(12));
+        previewBox.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,20,true));
+        previewBox.setPadding(dp(12),dp(12),dp(12),dp(12));
         BloubView bloubPreview=new BloubView(this);
         bloubPreview.setShapeId(selectedShape[0]);
         bloubPreview.setColorHex(selectedColor[0]);
         bloubPreview.setExpressionId(selectedExpression[0]);
-        previewBox.addView(bloubPreview,new FrameLayout.LayoutParams(dp(90),dp(90),Gravity.CENTER));
-        form.addView(previewBox);
+        bloubPreview.setMaterialId(selectedMaterial[0]);
+        bloubPreview.setDepthLevel(selectedDepth[0]);
+        previewBox.addView(bloubPreview,new FrameLayout.LayoutParams(dp(108),dp(108),Gravity.CENTER));
 
-        // Bloub Section 1: Body Shape
-        form.addView(text("Body shape",13));
-        LinearLayout shapeGrid=column();
-        form.addView(shapeGrid);
-        LinearLayout shapeRow=null;
+        TextView randomBtn=text("Random",11);
+        randomBtn.setPadding(dp(10),dp(5),dp(10),dp(5));
+        randomBtn.setTypeface(AgentStyle.font(this),Typeface.BOLD);
+        randomBtn.setTextColor(AgentStyle.TEXT);
+        randomBtn.setBackground(AgentStyle.surface(this,AgentStyle.BACK,12,true));
+        previewBox.addView(randomBtn,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END));
 
-        List<TextView> shapeChips=new ArrayList<>();
-        for(BloubView.Companion.ShapeOption opt:BloubView.Companion.getSHAPES()){
-            if(shapeChips.size()%4==0){shapeRow=row();shapeGrid.addView(shapeRow,new LinearLayout.LayoutParams(-1,-2));}
-            TextView chip=text(opt.getLabel(),12);
-            chip.setPadding(dp(12),dp(6),dp(12),dp(6));
+        LinearLayout.LayoutParams previewParams=new LinearLayout.LayoutParams(-1,dp(136));
+        previewParams.bottomMargin=dp(10);
+        form.addView(previewBox,previewParams);
+
+        // References for UI sync callbacks
+        List<LinearLayout> shapeCards=new ArrayList<>();
+        List<BloubView> shapeThumbs=new ArrayList<>();
+        List<TextView> matChips=new ArrayList<>();
+        List<FrameLayout> colorDots=new ArrayList<>();
+        List<TextView> expChips=new ArrayList<>();
+        final TextView[] depthLabelRef={null};
+        final SeekBar[] depthBarRef={null};
+
+        Runnable syncVisualUi=()->{
+            bloubPreview.setShapeId(selectedShape[0]);
+            bloubPreview.setColorHex(selectedColor[0]);
+            bloubPreview.setExpressionId(selectedExpression[0]);
+            bloubPreview.setMaterialId(selectedMaterial[0]);
+            bloubPreview.setDepthLevel(selectedDepth[0]);
+
+            List<BloubView.Companion.ShapeOption> shapes=BloubView.Companion.getSHAPES();
+            for(int i=0;i<shapeCards.size()&&i<shapes.size();i++){
+                boolean sel=shapes.get(i).getId().equals(selectedShape[0]);
+                shapeCards.get(i).setBackground(AgentStyle.surface(this,sel?0x333B82F6:AgentStyle.PANEL,14,sel));
+                shapeThumbs.get(i).setColorHex(selectedColor[0]);
+                shapeThumbs.get(i).setMaterialId(selectedMaterial[0]);
+                shapeThumbs.get(i).setDepthLevel(selectedDepth[0]);
+            }
+            List<BloubView.Companion.MaterialOption> mats=BloubView.Companion.getMATERIALS();
+            for(int i=0;i<matChips.size()&&i<mats.size();i++){
+                boolean sel=mats.get(i).getId().equals(selectedMaterial[0]);
+                matChips.get(i).setBackground(AgentStyle.surface(this,sel?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
+                matChips.get(i).setTextColor(sel?0xFFFFFFFF:AgentStyle.MUTED);
+            }
+            List<BloubView.Companion.ColorOption> cols=BloubView.Companion.getCOLORS();
+            for(int i=0;i<colorDots.size()&&i<cols.size();i++){
+                boolean sel=cols.get(i).getHex().equalsIgnoreCase(selectedColor[0]);
+                colorDots.get(i).setBackground(AgentStyle.surface(this,sel?0xFFFFFFFF:0x00000000,18,false));
+            }
+            List<BloubView.Companion.ExpressionOption> exps=BloubView.Companion.getEXPRESSIONS();
+            for(int i=0;i<expChips.size()&&i<exps.size();i++){
+                boolean sel=exps.get(i).getId().equals(selectedExpression[0]);
+                expChips.get(i).setBackground(AgentStyle.surface(this,sel?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
+                expChips.get(i).setTextColor(sel?0xFFFFFFFF:AgentStyle.MUTED);
+            }
+            if(depthLabelRef[0]!=null)depthLabelRef[0].setText("3D Depth ("+selectedDepth[0]+")");
+            if(depthBarRef[0]!=null&&depthBarRef[0].getProgress()!=selectedDepth[0])depthBarRef[0].setProgress(selectedDepth[0]);
+        };
+
+        randomBtn.setOnClickListener(v->{
+            java.util.Random rng=new java.util.Random();
+            List<BloubView.Companion.ShapeOption> shapes=BloubView.Companion.getSHAPES();
+            List<BloubView.Companion.ColorOption> cols=BloubView.Companion.getCOLORS();
+            List<BloubView.Companion.MaterialOption> mats=BloubView.Companion.getMATERIALS();
+            List<BloubView.Companion.ExpressionOption> exps=BloubView.Companion.getEXPRESSIONS();
+            appearanceChanged[0]=true;
+            selectedShape[0]=shapes.get(rng.nextInt(shapes.size())).getId();
+            selectedColor[0]=cols.get(rng.nextInt(cols.size())).getHex();
+            selectedMaterial[0]=mats.get(rng.nextInt(mats.size())).getId();
+            selectedExpression[0]=exps.get(rng.nextInt(Math.min(6,exps.size()))).getId();
+            selectedDepth[0]=5+rng.nextInt(7);
+            syncVisualUi.run();
+        });
+
+        EditText name=field(form,"Name",create?"":bot.optString("name"),false);
+
+        // Material selector: Fluffy / Glass / Flat
+        form.addView(text("Material",13));
+        LinearLayout matRow=row();
+        matRow.setPadding(0,dp(4),0,dp(8));
+        form.addView(matRow);
+        for(BloubView.Companion.MaterialOption mat:BloubView.Companion.getMATERIALS()){
+            TextView chip=text(mat.getLabel(),12);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(10),dp(8),dp(10),dp(8));
             chip.setTypeface(AgentStyle.font(this),Typeface.BOLD);
-            chip.setBackground(AgentStyle.surface(this,selectedShape[0].equals(opt.getId())?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
-            chip.setTextColor(selectedShape[0].equals(opt.getId())?0xFFFFFFFF:AgentStyle.MUTED);
+            boolean sel=selectedMaterial[0].equals(mat.getId());
+            chip.setBackground(AgentStyle.surface(this,sel?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
+            chip.setTextColor(sel?0xFFFFFFFF:AgentStyle.MUTED);
             chip.setOnClickListener(v->{
-                appearanceChanged[0]=true;selectedShape[0]=opt.getId();
-                bloubPreview.setShapeId(opt.getId());
-                for(int i=0;i<shapeChips.size();i++){
-                    boolean sel=BloubView.Companion.getSHAPES().get(i).getId().equals(opt.getId());
-                    shapeChips.get(i).setBackground(AgentStyle.surface(this,sel?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
-                    shapeChips.get(i).setTextColor(sel?0xFFFFFFFF:AgentStyle.MUTED);
-                }
+                appearanceChanged[0]=true;
+                selectedMaterial[0]=mat.getId();
+                syncVisualUi.run();
             });
-            chip.setGravity(Gravity.CENTER);chip.setPadding(dp(4),dp(8),dp(4),dp(8));
-            shapeChips.add(chip);
+            matChips.add(chip);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
-            lp.setMargins(dp(2),dp(4),dp(2),dp(4));
-            shapeRow.addView(chip,lp);
+            lp.setMargins(dp(3),0,dp(3),0);
+            matRow.addView(chip,lp);
         }
 
-        // Bloub Section 2: Skin Color
-        form.addView(text("Avatar Color",13));
+        // 3D Depth slider (0..14)
+        TextView depthLabel=text("3D Depth ("+selectedDepth[0]+")",13);
+        depthLabelRef[0]=depthLabel;
+        form.addView(depthLabel);
+        SeekBar depthBar=new SeekBar(this);
+        depthBar.setMax(14);
+        depthBar.setProgress(selectedDepth[0]);
+        depthBarRef[0]=depthBar;
+        depthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar bar,int progress,boolean fromUser){
+                if(fromUser){
+                    appearanceChanged[0]=true;
+                    selectedDepth[0]=progress;
+                    depthLabel.setText("3D Depth ("+progress+")");
+                    bloubPreview.setDepthLevel(progress);
+                }
+            }
+            public void onStartTrackingTouch(SeekBar bar){}
+            public void onStopTrackingTouch(SeekBar bar){syncVisualUi.run();}
+        });
+        LinearLayout.LayoutParams depthParams=new LinearLayout.LayoutParams(-1,-2);
+        depthParams.bottomMargin=dp(6);
+        form.addView(depthBar,depthParams);
+
+        // Avatar Shapes Gallery (all 21 BuaBot open-bot-avatar characters + 7 classic Bloub shapes in a compact 2-row carousel)
+        List<BloubView.Companion.ShapeOption> allShapes=BloubView.Companion.getSHAPES();
+        form.addView(text("Avatar Shapes ("+allShapes.size()+")",13));
+        HorizontalScrollView shapeScroll=new HorizontalScrollView(this);
+        shapeScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout shapeRowsWrap=column();
+        shapeRowsWrap.setPadding(dp(2),dp(4),dp(2),dp(8));
+        LinearLayout topShapeRow=row();
+        LinearLayout botShapeRow=row();
+        shapeRowsWrap.addView(topShapeRow);
+        shapeRowsWrap.addView(botShapeRow);
+        shapeScroll.addView(shapeRowsWrap);
+        form.addView(shapeScroll);
+
+        int half=(allShapes.size()+1)/2;
+        for(int idx=0;idx<allShapes.size();idx++){
+            BloubView.Companion.ShapeOption opt=allShapes.get(idx);
+            LinearLayout card=column();
+            card.setGravity(Gravity.CENTER_HORIZONTAL);
+            card.setPadding(dp(6),dp(6),dp(6),dp(5));
+            boolean sel=selectedShape[0].equals(opt.getId());
+            card.setBackground(AgentStyle.surface(this,sel?0x333B82F6:AgentStyle.PANEL,14,sel));
+
+            BloubView thumb=new BloubView(this);
+            thumb.setShapeId(opt.getId());
+            thumb.setColorHex(selectedColor[0]);
+            thumb.setExpressionId("heureux");
+            thumb.setMaterialId(selectedMaterial[0]);
+            thumb.setDepthLevel(selectedDepth[0]);
+            card.addView(thumb,new LinearLayout.LayoutParams(dp(40),dp(40)));
+
+            TextView label=text(opt.getLabel(),10);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            label.setGravity(Gravity.CENTER);
+            label.setTextColor(AgentStyle.TEXT);
+            card.addView(label,new LinearLayout.LayoutParams(dp(64),-2));
+
+            card.setOnClickListener(v->{
+                appearanceChanged[0]=true;
+                selectedShape[0]=opt.getId();
+                syncVisualUi.run();
+            });
+            shapeCards.add(card);
+            shapeThumbs.add(thumb);
+            LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(dp(74),-2);
+            cardLp.setMargins(dp(3),dp(3),dp(3),dp(3));
+            (idx<half?topShapeRow:botShapeRow).addView(card,cardLp);
+        }
+
+        // Body Color Swatches (BuaBot palette + Ink)
+        form.addView(text("Body Color",13));
         HorizontalScrollView colorScroll=new HorizontalScrollView(this);
         colorScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout colorRow=row();
@@ -1289,11 +1436,10 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         colorScroll.addView(colorRow);
         form.addView(colorScroll);
 
-        List<FrameLayout> colorDots=new ArrayList<>();
         for(BloubView.Companion.ColorOption opt:BloubView.Companion.getCOLORS()){
             FrameLayout dotContainer=new FrameLayout(this);
             int parsed;
-            try{parsed=android.graphics.Color.parseColor(opt.getHex());}catch(Exception e){parsed=0xFF3B93F0;}
+            try{parsed=android.graphics.Color.parseColor(opt.getHex());}catch(Exception e){parsed=0xFF3B82F6;}
             dotContainer.setBackground(AgentStyle.surface(this,selectedColor[0].equalsIgnoreCase(opt.getHex())?0xFFFFFFFF:0x00000000,18,false));
             dotContainer.setPadding(dp(3),dp(3),dp(3),dp(3));
 
@@ -1302,12 +1448,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             dotContainer.addView(innerDot,new FrameLayout.LayoutParams(dp(28),dp(28),Gravity.CENTER));
 
             dotContainer.setOnClickListener(v->{
-                appearanceChanged[0]=true;selectedColor[0]=opt.getHex();
-                bloubPreview.setColorHex(opt.getHex());
-                for(int i=0;i<colorDots.size();i++){
-                    boolean sel=BloubView.Companion.getCOLORS().get(i).getHex().equalsIgnoreCase(opt.getHex());
-                    colorDots.get(i).setBackground(AgentStyle.surface(this,sel?0xFFFFFFFF:0x00000000,18,false));
-                }
+                appearanceChanged[0]=true;
+                selectedColor[0]=opt.getHex();
+                syncVisualUi.run();
             });
             colorDots.add(dotContainer);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(36),dp(36));
@@ -1315,8 +1458,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             colorRow.addView(dotContainer,lp);
         }
 
-        // Bloub Section 3: Expression
-        form.addView(text("Rest Expression",13));
+        // Expression / Mood
+        form.addView(text("Expression",13));
         HorizontalScrollView expScroll=new HorizontalScrollView(this);
         expScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout expRow=row();
@@ -1324,21 +1467,17 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         expScroll.addView(expRow);
         form.addView(expScroll);
 
-        List<TextView> expChips=new ArrayList<>();
         for(BloubView.Companion.ExpressionOption opt:BloubView.Companion.getEXPRESSIONS()){
             TextView chip=text(opt.getLabel(),12);
             chip.setPadding(dp(12),dp(6),dp(12),dp(6));
             chip.setTypeface(AgentStyle.font(this),Typeface.BOLD);
-            chip.setBackground(AgentStyle.surface(this,selectedExpression[0].equals(opt.getId())?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
-            chip.setTextColor(selectedExpression[0].equals(opt.getId())?0xFFFFFFFF:AgentStyle.MUTED);
+            boolean sel=selectedExpression[0].equals(opt.getId());
+            chip.setBackground(AgentStyle.surface(this,sel?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
+            chip.setTextColor(sel?0xFFFFFFFF:AgentStyle.MUTED);
             chip.setOnClickListener(v->{
-                appearanceChanged[0]=true;selectedExpression[0]=opt.getId();
-                bloubPreview.setExpressionId(opt.getId());
-                for(int i=0;i<expChips.size();i++){
-                    boolean sel=BloubView.Companion.getEXPRESSIONS().get(i).getId().equals(opt.getId());
-                    expChips.get(i).setBackground(AgentStyle.surface(this,sel?AgentStyle.BLUE:AgentStyle.PANEL,14,false));
-                    expChips.get(i).setTextColor(sel?0xFFFFFFFF:AgentStyle.MUTED);
-                }
+                appearanceChanged[0]=true;
+                selectedExpression[0]=opt.getId();
+                syncVisualUi.run();
             });
             expChips.add(chip);
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
@@ -1365,14 +1504,33 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
 
         if(create){
             form.addView(text("Start from a template",13));
-            LinearLayout presets=row();presets.setPadding(0,dp(2),0,dp(8));form.addView(presets);
+            HorizontalScrollView tplScroll=new HorizontalScrollView(this);
+            tplScroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout presets=row();presets.setPadding(0,dp(2),0,dp(8));
+            tplScroll.addView(presets);
+            form.addView(tplScroll);
             marketplaceRequest("GET","/bots/templates",null,value->{
                 if(!(value instanceof JSONArray))return;JSONArray templates=(JSONArray)value;
                 for(int i=0;i<templates.length();i++){JSONObject template=templates.optJSONObject(i);if(template==null)continue;
                     TextView chip=text(template.optString("name"),12);chip.setPadding(dp(12),dp(6),dp(12),dp(6));chip.setTypeface(AgentStyle.font(this),Typeface.BOLD);
                     chip.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,14,false));chip.setTextColor(AgentStyle.MUTED);
-                    chip.setOnClickListener(v->{name.setText(template.optString("name"));role.setText(template.optString("role"));
-                        for(int c=0;c<presets.getChildCount();c++){View other=presets.getChildAt(c);if(other instanceof TextView){((TextView)other).setBackground(AgentStyle.surface(this,other==chip?AgentStyle.BLUE:AgentStyle.PANEL,14,false));((TextView)other).setTextColor(other==chip?0xFFFFFFFF:AgentStyle.MUTED);}}});
+                    chip.setOnClickListener(v->{
+                        name.setText(template.optString("name"));
+                        role.setText(template.optString("role"));
+                        String tplAvatar=template.optString("avatar","");
+                        String tplAccent=template.optString("accent","");
+                        if(tplAvatar.startsWith("bloub:")){
+                            String[] parts=tplAvatar.split(":");
+                            appearanceChanged[0]=true;
+                            if(parts.length>1&&!parts[1].isEmpty())selectedShape[0]=parts[1];
+                            if(parts.length>2&&!parts[2].isEmpty())selectedExpression[0]=parts[2];
+                            if(parts.length>3&&!parts[3].isEmpty())selectedMaterial[0]=parts[3];
+                            if(parts.length>4){try{selectedDepth[0]=Math.max(0,Math.min(14,Integer.parseInt(parts[4])));}catch(Exception ignored){}}
+                        }
+                        if(!tplAccent.isEmpty())selectedColor[0]=tplAccent;
+                        syncVisualUi.run();
+                        for(int c=0;c<presets.getChildCount();c++){View other=presets.getChildAt(c);if(other instanceof TextView){((TextView)other).setBackground(AgentStyle.surface(this,other==chip?AgentStyle.BLUE:AgentStyle.PANEL,14,false));((TextView)other).setTextColor(other==chip?0xFFFFFFFF:AgentStyle.MUTED);}}
+                    });
                     LinearLayout.LayoutParams chipParams=new LinearLayout.LayoutParams(-2,-2);chipParams.rightMargin=dp(6);presets.addView(chip,chipParams);}
             },error->{});
         }
@@ -1384,7 +1542,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             if(submitted[0])return;
             if(name.getText().toString().trim().isEmpty()){name.setError("Enter a bot name");return;}
             submitted[0]=true;
-            String avatarStr=!create&&!appearanceChanged[0]?bot.optString("avatar"):"bloub:"+selectedShape[0]+":"+selectedExpression[0];
+            String avatarStr=!create&&!appearanceChanged[0]
+                ?bot.optString("avatar")
+                :BloubView.encodeAvatarSpec(selectedShape[0],selectedExpression[0],selectedMaterial[0],selectedDepth[0]);
             String accentStr=selectedColor[0];
 
             marketplaceRequest(create?"POST":"PUT",create?"/bots":"/bots/"+bot.optString("id"),

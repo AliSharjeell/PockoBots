@@ -220,7 +220,7 @@ export class Bots {
     const b = { ...previous, ...input }; b.role ??= "";
     if (typeof b.name !== "string" || !b.name.trim() || b.name.length > 60) throw Error("Enter a bot name (1–60 characters)");
     b.avatar ??= "bot"; b.accent ??= "#3B76FF"; b.personality ??= "";
-    if (typeof b.avatar !== "string" || b.avatar.length > 24 || /[\x00-\x1f]/.test(b.avatar)) throw Error("Use a short bot icon or emoji");
+    if (typeof b.avatar !== "string" || b.avatar.length > 64 || /[\x00-\x1f]/.test(b.avatar)) throw Error("Use a short bot icon or avatar preset");
     if (typeof b.accent !== "string" || !/^#[0-9a-fA-F]{6}$/.test(b.accent)) throw Error("Use a six-digit hex color");
     if (typeof b.personality !== "string" || b.personality.length > 2000) throw Error("Personality must be at most 2000 characters");
     if (typeof b.role !== "string" || b.role.length > 8000) throw Error("Role instructions must be at most 8000 characters");
@@ -241,7 +241,7 @@ export class Bots {
   async create(input: any) {
     if (this.records.length >= 12) throw Error("Bot limit reached (12)");
     // A template fills the role, memory style and look; the owner can change every field after.
-    if (input?.template !== undefined) { const template = botTemplate(input.template); const {template: _template, ...rest} = input; input = { name: template.name, avatar: template.avatar, personality: template.personality, role: template.role, heartbeat: template.heartbeat, ...rest }; }
+    if (input?.template !== undefined) { const template = botTemplate(input.template); const {template: _template, ...rest} = input; input = { name: template.name, avatar: template.avatar, accent: template.accent, personality: template.personality, role: template.role, heartbeat: template.heartbeat, ...rest }; }
     const b = this.input(input); const id = randomUUID();
     const session = await this.sessions.create();
     const bot: Bot = { id, name: b.name.trim(), avatar: b.avatar, accent: b.accent, personality: this.redact(b.personality), role: b.role, memory: "", kind: b.kind, projectId: "", sessionId: session.id, enabled: true,
