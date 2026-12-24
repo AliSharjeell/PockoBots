@@ -199,7 +199,7 @@ export async function createApp(options: {
       jobs: [...processes.jobs.values()],
       projects: projects.list(),
       mobileTasks: mobile.list(),
-      groups: groups.list(), bots: bots.list(), botEngineEnabled: bots.enabled, connectors: connectors.list(),
+      groups: groups.list(), bots: bots.list(), botEngineEnabled: bots.enabled, connectors: connectors.list(), sharedMemory: bots.sharedMemoryText(),
       webhooks: webhooks.getConfig(port),
     });
   });
@@ -334,6 +334,10 @@ export async function createApp(options: {
   app.post("/api/bots", async (req, res) => res.status(201).json(await bots.create(req.body)));
   app.get("/api/bots/:id", (req, res) => res.type("json").send(redact(bots.state(req.params.id))));
   app.put("/api/bots/:id", async (req, res) => res.json(await bots.update(req.params.id, req.body)));
+  // The two memories the Memory screen reads: one bot's own notes, and the shared one.
+  app.get("/api/memory/shared", (_req, res) => res.json({ text: bots.sharedMemoryText() }));
+  app.put("/api/memory/shared", async (req, res) => res.json({ text: await bots.saveSharedMemory(String(req.body?.text ?? "")) }));
+  app.put("/api/bots/:id/memory", async (req, res) => res.json(await bots.setMemory(req.params.id, String(req.body?.text ?? ""))));
   app.delete("/api/bots/:id", async (req, res) => { await bots.remove(req.params.id); res.json({ ok: true }); });
   app.post("/api/bots/:id/read", async (req,res)=>res.json(await bots.markRead(req.params.id,req.body.messageId)));
   app.post("/api/bots/:id/messages", async (req, res) => {
