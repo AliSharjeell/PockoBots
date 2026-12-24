@@ -71,6 +71,7 @@ object CompoundMessaging {
         botAccent: String,
         markdown: ChatMarkdown,
         timestamp: Long,
+        attachments: JSONArray?,
         onReply: ReplyCallback
     ) {
         val ctx = activity
@@ -173,6 +174,9 @@ object CompoundMessaging {
                 markdown.set(this, text)
             }
         }
+        if (attachments != null && attachments.length() > 0) {
+            bubbleLayout.addView(attachmentChips(ctx, attachments, isUser, isDark))
+        }
         if (isUser || !ChatCards.render(activity, bubbleLayout, text, markdown)) bubbleLayout.addView(messageText)
 
         // Bottom metadata row: Timestamp
@@ -208,16 +212,76 @@ object CompoundMessaging {
             true
         }
         bubbleFrame.setOnClickListener(showReactionBar)
-        bubbleFrame.setOnLongClickListener(showReactionLong)
         bubbleLayout.setOnClickListener(showReactionBar)
-        bubbleLayout.setOnLongClickListener(showReactionLong)
         messageText.setOnClickListener(showReactionBar)
-        messageText.setOnLongClickListener(showReactionLong)
+        // A long press selects and copies the text, which is what Android does by default.
+        messageText.isLongClickable=false
 
         contentCol.addView(bubbleFrame)
         row.addView(contentCol, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
         thread.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        // A bot reply can be read aloud. Nothing is spoken until this button is pressed.
+        if (!isUser && text.isNotBlank()) {
+            val speakRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.LEFT
+                setPadding(dp(ctx, 52), 0, 0, dp(ctx, 4))
+            }
+            val speaker = AgentIcon(ctx, "volume", "Read this message aloud", Runnable {
+                if (VoiceSpeaker.isSpeaking()) VoiceSpeaker.stop() else VoiceSpeaker.speak(ctx, text)
+            })
+            speaker.setIconTint(AgentStyle.MUTED)
+            speaker.setBackground(null)
+            speakRow.addView(speaker, LinearLayout.LayoutParams(dp(ctx, 30), dp(ctx, 30)))
+            thread.addView(speakRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    /**
+     * The files of a message, as small chips under its text.
+     *
+     * The file itself stays on the phone in the project's `uploads` folder, so the chip names it
+     * and says what it is instead of carrying a second copy of its bytes.
+     */
+    private fun attachmentChips(context: Context, attachments: JSONArray, isUser: Boolean, isDark: Boolean): LinearLayout {
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(context, 4))
+        }
+        val ink = if (isUser) 0xFFFFFFFF.toInt() else if (isDark) 0xFFE4E4E7.toInt() else 0xFF3F3F46.toInt()
+        val fill = if (isUser) 0x22FFFFFF.toInt() else if (isDark) 0x22FFFFFF.toInt() else 0x11000000.toInt()
+        for (index in 0 until attachments.length()) {
+            val file = attachments.optJSONObject(index) ?: continue
+            val name = file.optString("name").ifEmpty { "file" }
+            val kind = file.optString("kind")
+            val mark = when (kind) {
+                "image" -> "🖼"
+                "video" -> "🎬"
+                "audio" -> "🎧"
+                "pdf" -> "📕"
+                "text" -> "📄"
+                else -> "📎"
+            }
+            val chip = TextView(context).apply {
+                letterSpacing = -0.04f
+                typeface = AgentStyle.font(context)
+                text = "$mark  $name"
+                textSize = 11f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                setTextColor(ink)
+                setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 4))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(context, 8).toFloat()
+                    setColor(fill)
+                }
+            }
+            column.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(context, 2)
+            })
+        }
+        return column
     }
 
     /**
@@ -333,11 +397,12 @@ object CompoundMessaging {
     }
 
     /**
-     * Displays the Cupertino '+' attachment modal sheet matching 6xingyv/compound.
+     * The '+' sheet: a rounded card that sits at the bottom of the chat, in the app's own style.
      */
     @JvmStatic
     fun showAttachmentSheet(
         activity: BotsActivity,
+        onAttachFile: ActionCallback,
         onQuickPrompt: PromptCallback,
         onMcpConnect: ActionCallback,
         onClearChat: ActionCallback
@@ -345,27 +410,87 @@ object CompoundMessaging {
         val ctx = activity
         val isDark = AgentStyle.dark
 
-        val options = arrayOf(
-            "⚡ Quick Prompts (Code & Review)",
-            "🔌 Connect MCP Tools",
-            "📋 Copy Current Conversation",
-            "🗑️ Clear Messages"
-        )
+        val dialog = Dialog(activity)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
-        AlertDialog.Builder(ctx)
-            .setTitle("Conversation Actions")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showQuickPromptDialog(activity, onQuickPrompt)
-                    1 -> onMcpConnect.run()
-                    2 -> {
-                        activity.copyConversation()
-                    }
-                    3 -> onClearChat.run()
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(ctx, 26).toFloat()
+                setColor(if (isDark) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt())
+                setStroke(dp(ctx, 1), if (isDark) 0x22FFFFFF.toInt() else 0x14000000.toInt())
+            }
+            setPadding(dp(ctx, 8), dp(ctx, 10), dp(ctx, 8), dp(ctx, 8))
+        }
+
+        card.addView(TextView(ctx).apply {
+            text = "Add to conversation"
+            textSize = 13f
+            letterSpacing = -0.04f
+            typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
+            setTextColor(if (isDark) 0xFF8E8E93.toInt() else 0xFF6B7280.toInt())
+            setPadding(dp(ctx, 14), dp(ctx, 4), dp(ctx, 14), dp(ctx, 8))
+        })
+
+        fun addRow(label: String, detail: String, action: () -> Unit) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
+                isClickable = true
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            row.addView(TextView(ctx).apply {
+                text = label
+                textSize = 15f
+                letterSpacing = -0.04f
+                typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
+                setTextColor(if (isDark) 0xFFF4F4F5.toInt() else 0xFF18181B.toInt())
+            })
+            row.addView(TextView(ctx).apply {
+                text = detail
+                textSize = 11f
+                letterSpacing = -0.02f
+                typeface = AgentStyle.font(ctx)
+                setTextColor(if (isDark) 0xFF8E8E93.toInt() else 0xFF71717A.toInt())
+                setPadding(0, dp(ctx, 2), 0, 0)
+            })
+            card.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+
+        addRow("Attach a file", "Image, video, audio, PDF or document", onAttachFile::run)
+        addRow("Quick prompt", "Start with a ready-made ask", { showQuickPromptDialog(activity, onQuickPrompt) })
+        addRow("Connect MCP tools", "Add tools this bot can call", onMcpConnect::run)
+        addRow("Copy conversation", "Copy the messages as plain text", { activity.copyConversation() })
+        addRow("Clear messages", "Delete the messages in this chat", onClearChat::run)
+
+        val divider = View(ctx).apply { setBackgroundColor(if (isDark) 0x22FFFFFF.toInt() else 0x15000000.toInt()) }
+        card.addView(divider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 1)).apply {
+            topMargin = dp(ctx, 4)
+        })
+        card.addView(TextView(ctx).apply {
+            text = "Cancel"
+            textSize = 15f
+            letterSpacing = -0.04f
+            typeface = Typeface.create(AgentStyle.font(ctx), Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(if (isDark) 0xFFA1A1AA.toInt() else 0xFF52525B.toInt())
+            setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12))
+            isClickable = true
+            setOnClickListener { dialog.dismiss() }
+        })
+
+        dialog.setContentView(card)
+        dialog.window?.let { win ->
+            win.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            win.setDimAmount(0.4f)
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            win.setGravity(Gravity.BOTTOM)
+        }
+        dialog.setCanceledOnTouchOutside(true)
+        dialog.show()
     }
 
     private fun showQuickPromptDialog(activity: BotsActivity, onSelect: PromptCallback) {

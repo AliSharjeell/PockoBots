@@ -65,6 +65,8 @@ data class SubscriptionProviderData(
     val docs: String,
     val models: List<SubscriptionModelData>,
     val modelSource: String,
+    /** True when the OpenCode CLI holds an OpenRouter key, so its Auto models are offered. */
+    val openrouterConfigured: Boolean = false,
     val installing: Boolean = false,
     val installOutput: String = "",
     val installFailed: Boolean = false
@@ -196,10 +198,11 @@ private fun statusLine(provider: SubscriptionProviderData): String = when {
     !provider.supported -> "Not available on this phone"
     provider.installing -> "Installing on this phone"
     !provider.installed -> "Not installed on this phone"
+    provider.authenticated -> if (provider.version.isEmpty()) "Signed in" else "Signed in · ${provider.version}"
+    // A provider whose free models need no account is never held on "checking".
+    !provider.signInRequired -> if (provider.version.isEmpty()) "Installed · free models" else "Installed ${provider.version} · free models"
     // The CLI has not answered yet, so nothing is claimed about its sign-in.
     !provider.signInKnown -> if (provider.version.isEmpty()) "Installed · checking" else "Installed ${provider.version} · checking"
-    provider.authenticated -> if (provider.version.isEmpty()) "Signed in" else "Signed in · ${provider.version}"
-    !provider.signInRequired -> if (provider.version.isEmpty()) "Installed · free models" else "Installed ${provider.version} · free models"
     else -> "Installed · sign-in needed"
 }
 
@@ -326,6 +329,68 @@ private fun CustomModelField(
             fontSize = 11.sp,
             modifier = Modifier.padding(horizontal = 4.dp)
         )
+    }
+}
+
+/**
+ * An API key the owner pastes in.
+ *
+ * The key is handed to the vendor's CLI, which is where that CLI keeps its accounts, so it is not
+ * written down anywhere in the app and the field is emptied once it has been saved.
+ */
+@Composable
+private fun KeyField(
+    value: String,
+    placeholder: String,
+    action: String,
+    dark: Boolean,
+    onChange: (String) -> Unit,
+    onSave: () -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(46.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (dark) Color(0xFF1D2233) else Color(0xFFF1F5F9))
+                .border(1.dp, if (dark) Color(0xFF222738) else Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        color = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onChange,
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = if (dark) PockoColors.TextPrimaryDark else PockoColors.TextPrimaryLight,
+                        fontSize = 14.sp
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Button(
+            onClick = onSave,
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = PockoColors.PrimaryBlue.copy(alpha = 0.18f)),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.height(46.dp),
+            enabled = value.isNotBlank()
+        ) {
+            Text(text = action, color = PockoColors.PrimaryBlue, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -565,15 +630,19 @@ fun ModernSubscriptionsContent(
     usage: ProviderUsageData?,
     usageLoading: Boolean,
     customModel: String,
+    openrouterKey: String,
     onSelectProvider: (String) -> Unit,
     onQuery: (String) -> Unit,
     onSelectModel: (String) -> Unit,
     onCustomModel: (String) -> Unit,
     onUseCustomModel: (String) -> Unit,
+    onOpenRouterKey: (String) -> Unit,
+    onSaveOpenRouterKey: () -> Unit,
     onInstall: (String) -> Unit,
     onSignIn: (String) -> Unit,
     onUse: (String, String) -> Unit,
     onRetry: () -> Unit,
+    onRefresh: () -> Unit,
     onRefreshUsage: () -> Unit,
     onOpenDocs: (String) -> Unit
 ) {
@@ -593,6 +662,33 @@ fun ModernSubscriptionsContent(
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            // Sign-in happens in the vendor's own terminal, so the screen asks every provider
+            // again when the owner taps this, instead of waiting for a cached reading.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "PROVIDERS",
+                    color = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.06).em,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Button(
+                    onClick = onRefresh,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = PockoColors.PrimaryBlue.copy(alpha = 0.18f)),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(Icons.Rounded.Refresh, null, tint = PockoColors.PrimaryBlue, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Refresh", color = PockoColors.PrimaryBlue, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(providers, key = { it.id }) { provider ->
@@ -701,6 +797,22 @@ fun ModernSubscriptionsContent(
                             )
                         }
                     }
+                    // Asking the CLI again is how a slow sign-in check, or a login made in the
+                    // terminal, reaches the screen.
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Check ${selected.name} again",
+                        tint = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onRefresh
+                            )
+                            .padding(7.dp)
+                    )
                     if (selected.docs.isNotEmpty()) {
                         Icon(
                             imageVector = Icons.Rounded.OpenInNew,
@@ -756,7 +868,7 @@ fun ModernSubscriptionsContent(
                         when {
                             selected.installing -> Unit
                             !selected.installed -> onInstall(selected.id)
-                            !selected.signInKnown -> Unit
+                            !selected.signInKnown && selected.signInRequired -> Unit
                             !selected.authenticated && selected.signInRequired -> onSignIn(selected.id)
                             else -> onUse(selected.id, selectedModel)
                         }
@@ -767,13 +879,13 @@ fun ModernSubscriptionsContent(
                     ),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
                     modifier = Modifier.height(42.dp),
-                    enabled = !selected.installing && selected.signInKnown
+                    enabled = !selected.installing && (selected.signInKnown || !selected.signInRequired)
                 ) {
                     Text(
                         text = when {
                             selected.installing -> "Installing…"
                             !selected.installed -> "Install CLI"
-                            !selected.signInKnown -> "Checking…"
+                            !selected.signInKnown && selected.signInRequired -> "Checking…"
                             !selected.authenticated && selected.signInRequired -> "Sign in"
                             else -> "Use this subscription"
                         },
@@ -796,6 +908,38 @@ fun ModernSubscriptionsContent(
                                 onClick = { onSignIn(selected.id) }
                             )
                             .padding(vertical = 6.dp, horizontal = 4.dp)
+                    )
+                }
+                // OpenRouter is an OpenCode provider, so its key is asked for here, where the
+                // OpenCode card is. The free models keep working without it.
+                if (selected.id == "opencode" && selected.installed) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "OPENROUTER",
+                        color = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.06).em,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    KeyField(
+                        value = openrouterKey,
+                        placeholder = "OpenRouter API key (sk-or-v1-…)",
+                        action = if (selected.openrouterConfigured) "Replace" else "Save",
+                        dark = dark,
+                        onChange = onOpenRouterKey,
+                        onSave = onSaveOpenRouterKey
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (selected.openrouterConfigured)
+                            "OpenRouter is connected. Its Auto and Auto Code models are in the list below."
+                        else
+                            "Paste your own key from openrouter.ai/settings/keys to add OpenRouter Auto and Auto Code. The key stays in the OpenCode account file on this phone.",
+                        color = if (dark) Color(0xFF64748B) else Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
             }
@@ -882,6 +1026,7 @@ object ModernSubscriptions {
                 val usage = controller.usage.value
                 val usageLoading = controller.usageLoading.value
                 val customModel = controller.customModel.value
+                val openrouterKey = controller.openrouterKey.value
                 ModernSubscriptionsContent(
                     providers = providers,
                     selectedId = selectedId,
@@ -894,15 +1039,19 @@ object ModernSubscriptions {
                     usage = usage,
                     usageLoading = usageLoading,
                     customModel = customModel,
+                    openrouterKey = openrouterKey,
                     onSelectProvider = { controller.select(it) },
                     onQuery = { controller.query.value = it },
                     onSelectModel = { controller.selectedModel.value = it },
                     onCustomModel = { controller.customModel.value = it },
                     onUseCustomModel = { controller.useCustom(it) },
+                    onOpenRouterKey = { controller.openrouterKey.value = it },
+                    onSaveOpenRouterKey = { controller.saveOpenRouterKey() },
                     onInstall = { controller.install(it) },
                     onSignIn = { controller.signIn(it) },
                     onUse = { id, model -> controller.use(id, model) },
-                    onRetry = { controller.load() },
+                    onRetry = { controller.load(true) },
+                    onRefresh = { controller.load(true) },
                     onRefreshUsage = { controller.loadUsage(controller.selectedId.value, true) },
                     onOpenDocs = { controller.openDocs(it) }
                 )
@@ -930,18 +1079,35 @@ class SubscriptionsController(
     val usageLoading = mutableStateOf(false)
     /** A model name the owner wrote down, for a model the provider does not list. */
     val customModel = mutableStateOf("")
+    /** The OpenRouter key while the owner is typing it. It is saved by the OpenCode CLI, not here. */
+    val openrouterKey = mutableStateOf("")
 
     private var epoch = 0
     /** The install has a generation of its own, so a reload cannot stop its poll. */
     private var installEpoch = 0
     /** How many times the list is read again while a sign-in state is still unknown. */
     private var signInReads = 0
+    /** The wait, and its limit, for a sign-in state that a CLI has not reported yet. */
+    private val signInReadDelayMs = 4000L
+    private val signInReadLimit = 15
 
-    fun load() {
+    /** A free-tier provider never waits for a check: its free models work without an account. */
+    private fun SubscriptionProviderData.awaitingSignInRead() = installed && signInRequired && !signInKnown
+    /** How many times the list is read again after a sign-in was started here. */
+    private var signInWatch = 0
+
+    /**
+     * Reads the provider list.
+     *
+     * A plain read may come from the backend's minute-old cache. A read the owner asked for asks
+     * every CLI again, so Retry and Refresh show what is true now, not what was true a minute ago.
+     */
+    fun load(refresh: Boolean = false) {
         val current = ++epoch
+        signInReads = 0
         loading.value = true
         error.value = ""
-        app.marketplaceRequest("GET", "/providers", null, { value ->
+        app.marketplaceRequest("GET", "/providers" + if (refresh) "?refresh=1" else "", null, { value ->
             if (current != epoch) return@marketplaceRequest
             loading.value = false
             val list = (value as? JSONArray) ?: JSONArray()
@@ -973,7 +1139,7 @@ class SubscriptionsController(
             if (selectedId.value.isNotEmpty()) loadUsage(selectedId.value)
             // A CLI that is installed answers whether it is signed in a moment later, so the
             // list is read again when that answer is still missing.
-            if (providers.value.any { it.installed && !it.signInKnown }) scheduleSignInRead()
+            if (providers.value.any { it.awaitingSignInRead() }) scheduleSignInRead() else signInReads = 0
         }, { message ->
             if (current != epoch) return@marketplaceRequest
             loading.value = false
@@ -1022,7 +1188,7 @@ class SubscriptionsController(
      * The install state of a card is kept: the reading says nothing about it.
      */
     private fun refreshProviders() {
-        app.marketplaceRequest("GET", "/providers", null, { value ->
+        app.marketplaceRequest("GET", "/providers?refresh=1", null, { value ->
             val list = (value as? JSONArray) ?: return@marketplaceRequest
             val fresh = (0 until list.length()).mapNotNull { index ->
                 (list.optJSONObject(index) ?: return@mapNotNull null).let(::parseProvider)
@@ -1038,15 +1204,23 @@ class SubscriptionsController(
                     modelSource = next.modelSource
                 )
             }
-            if (providers.value.any { it.installed && !it.signInKnown }) scheduleSignInRead()
+            if (providers.value.any { it.awaitingSignInRead() }) scheduleSignInRead() else signInReads = 0
         }, { })
     }
 
-    /** Reads the list again in a moment, until every sign-in state is known. */
+    /**
+     * Reads the list again in a moment, and keeps reading until every sign-in state is known.
+     *
+     * A vendor CLI can take a few seconds to answer on a phone. The screen asks every 4 seconds,
+     * and stops as soon as every installed provider has answered, or after 15 reads.
+     */
     private fun scheduleSignInRead() {
-        if (signInReads >= 5) return
+        if (providers.value.none { it.awaitingSignInRead() }) { signInReads = 0; return }
+        if (signInReads >= signInReadLimit) return
         signInReads++
-        app.mainHandler().postDelayed({ refreshProviders() }, 4000)
+        app.mainHandler().postDelayed({
+            if (providers.value.any { it.awaitingSignInRead() }) refreshProviders()
+        }, signInReadDelayMs)
     }
 
     /** Picks a provider and asks its CLI which models it can run. */
@@ -1119,14 +1293,69 @@ class SubscriptionsController(
         })
     }
 
+    /**
+     * Gives the OpenCode CLI an OpenRouter key.
+     *
+     * OpenRouter is an OpenCode provider, so the key goes to the CLI that will use it. The screen
+     * reads the provider list again afterwards, which is what adds the OpenRouter Auto models.
+     */
+    fun saveOpenRouterKey() {
+        val key = openrouterKey.value.trim()
+        if (key.isEmpty()) return
+        app.marketplaceRequest("PUT", "/providers/opencode/openrouter", app.json("key", key), { value ->
+            openrouterKey.value = ""
+            val configured = (value as? JSONObject)?.optBoolean("configured", true) ?: true
+            update("opencode") {
+                it.copy(
+                    openrouterConfigured = configured,
+                    installFailed = false,
+                    installOutput = if (configured) "OpenRouter is connected. The OpenRouter Auto models are in the list." else "The key was not kept."
+                )
+            }
+            load()
+        }, { message ->
+            update("opencode") { it.copy(installFailed = true, installOutput = message ?: "OpenRouter key was not saved.") }
+        })
+    }
+
     /** Opens the vendor's own sign-in flow in a terminal the owner can read. */
     fun signIn(id: String) {
         app.marketplaceRequest("POST", "/providers/$id/login", app.json(), { value ->
             val terminal = value as? JSONObject ?: return@marketplaceRequest
+            // The card shows "Checking…" while the vendor's sign-in runs; the watch ends it.
+            update(id) { it.copy(signInKnown = false) }
             onSignInTerminal.accept(terminal)
+            watchSignIn(id)
         }, { message ->
             update(id) { it.copy(installOutput = message ?: "Sign-in could not start.") }
         })
+    }
+
+    /**
+     * Reads the provider again until its CLI reports the new account.
+     *
+     * The terminal that signs in is outside this screen, so the screen has to ask. It stops as
+     * soon as the answer arrives, and it does not ask for ever.
+     */
+    private fun watchSignIn(id: String) {
+        if (++signInWatch > 100) return
+        app.mainHandler().postDelayed({
+            app.marketplaceRequest("GET", "/providers?refresh=1", null, { value ->
+                val list = value as? JSONArray ?: return@marketplaceRequest
+                val fresh = (0 until list.length()).mapNotNull { index ->
+                    (list.optJSONObject(index) ?: return@mapNotNull null).let(::parseProvider)
+                }
+                providers.value = providers.value.map { current ->
+                    fresh.firstOrNull { it.id == current.id } ?: current
+                }
+                val provider = providers.value.firstOrNull { it.id == id }
+                if (provider != null && provider.authenticated) {
+                    signInWatch = 0
+                    loading.value = false
+                    if (selectedId.value == id) loadUsage(id, true)
+                } else watchSignIn(id)
+            }, { watchSignIn(id) })
+        }, if (signInWatch < 3) 2000L else 4000L)
     }
 
     /** Makes this provider the one every bot runs on, with the model that was chosen. */
@@ -1195,6 +1424,7 @@ class SubscriptionsController(
                 )
             }.filter { it.id.isNotEmpty() },
             modelSource = json.optString("modelSource"),
+            openrouterConfigured = json.optBoolean("openrouterConfigured"),
             installing = installation != null && installation.optString("status") == "running",
             installOutput = installation?.optString("output")?.takeLast(400) ?: ""
         )
@@ -1244,15 +1474,19 @@ private fun PreviewSubscriptionsDark() {
             ),
             usageLoading = false,
             customModel = "",
+            openrouterKey = "",
             onSelectProvider = {},
             onQuery = {},
             onSelectModel = {},
             onCustomModel = {},
             onUseCustomModel = {},
+            onOpenRouterKey = {},
+            onSaveOpenRouterKey = {},
             onInstall = {},
             onSignIn = {},
             onUse = { _, _ -> },
             onRetry = {},
+            onRefresh = {},
             onRefreshUsage = {},
             onOpenDocs = {}
         )

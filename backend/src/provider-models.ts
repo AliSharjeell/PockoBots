@@ -5,10 +5,31 @@ export interface ProviderModel {
   id: string;
   name: string;
   description: string;
+  /** True when the model can look at an image. The app shows this, and media is sent only then. */
+  vision?: boolean;
 }
 
 /**
- * The models a provider ships with.
+ * Models that can look at an image.
+ *
+ * A model that is not in this list is treated as text-only, because sending an image to a model
+ * that cannot read it is worse than telling the owner the truth about the file path. A model the
+ * owner writes down is their own choice; the app asks them whether it can see images.
+ */
+const VISION_MODEL = /(?:^|[-/])(?:gpt|o[34]|claude|gemini|grok|vl|vision)|vision|super-vl/i;
+
+/** Whether one of a provider's models can see an image. */
+export function modelVision(provider: string, modelId: string): boolean {
+  const id = (modelId || "").trim().toLowerCase();
+  if (!id || id === "default") return provider === "claude" || provider === "gemini" || provider === "codex";
+  if (provider === "claude" || provider === "gemini") return true;
+  if (provider === "grok") return /grok-(?:4|3|2)/i.test(id);
+  if (provider === "codex") return /gpt|o[34]/i.test(id);
+  if (provider === "cursor") return /claude|gpt|gemini|grok/i.test(id);
+  return VISION_MODEL.test(id);
+}
+
+/** The models a provider ships with.
  *
  * These are a safety net, not the source of truth. A signed-in vendor CLI knows its own models and
  * is asked for them over the protocol that CLI speaks, so the lists below only stand in when that
@@ -48,6 +69,7 @@ export const FALLBACK_MODELS: Record<string, ProviderModel[]> = {
     { id: "opencode/space-bunny-free", name: "Space Bunny Free", description: "Free OpenCode model." },
   ],
   gemini: [
+    { id: "auto", name: "Auto", description: "Let the Gemini CLI choose the best model for each task." },
     { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", description: "A fast model for everyday work." },
     { id: "gemini-4-argon", name: "Gemini 4 Argon", description: "A model for hard problems." },
   ],
@@ -59,6 +81,18 @@ export const FALLBACK_MODELS: Record<string, ProviderModel[]> = {
     { id: "default", name: "Cursor default", description: "Let Cursor choose its own model." },
   ],
 };
+
+/**
+ * OpenRouter's router models, as the OpenCode CLI names them.
+ *
+ * OpenCode composes a model id as `provider/model`, and OpenRouter's own id already carries its
+ * namespace, so the provider prefix appears twice. `auto-code` is not in OpenCode's preloaded
+ * list, so it is offered here and added to the run config in `providers.ts`.
+ */
+export const OPENROUTER_MODELS: ProviderModel[] = [
+  { id: "openrouter/openrouter/auto", name: "OpenRouter Auto", description: "OpenRouter chooses the model for each task. Needs an OpenRouter key." },
+  { id: "openrouter/openrouter/auto-code", name: "OpenRouter Auto Code", description: "OpenRouter chooses the model for coding work. Needs an OpenRouter key." },
+];
 
 /**
  * Claude names its models by role, so a model id has to be turned into the name a person would say.
@@ -177,6 +211,9 @@ function openRpc(command: string, args: string[], options: { cwd: string; env: N
     for (const waiter of pending.values()) waiter.reject(error);
     pending.clear();
   });
+  // A CLI that exits without reading its last request closes the pipe. That is a CLI that did not
+  // answer, not a crash of the app that asked it.
+  child.stdin.on("error", () => {});
   return {
     request(method: string, params: unknown) {
       const id = nextId++;
@@ -361,8 +398,15 @@ function runToText(command: string, args: string[], timeoutMs: number, options: 
  * set of names than the app ships, so the shipped list is the one shown for it. The app never
  * claims a provider said something it did not, so the source says which list is on the screen.
  */
-export function catalogFor(provider: string, discovered: ProviderModel[] | null): ModelCatalog {
-  if (provider === "gemini") return { models: FALLBACK_MODELS.gemini, source: "fallback" };
-  if (discovered && discovered.length) return { models: discovered, source: "cli" };
-  return { models: FALLBACK_MODELS[provider] ?? [], source: "fallback" };
+export function catalogFor(provider: string, discovered: ProviderModel[] | null, options: { openrouter?: boolean } = {}): ModelCatalog {
+  const withVision = (models: ProviderModel[]) => models.map(model => ({ ...model, vision: modelVision(provider, model.id) }));
+  // OpenRouter's routers belong in the list only once an OpenRouter account is saved, and a model
+  // the CLI already listed is not listed twice.
+  const withOpenRouter = (models: ProviderModel[]) => {
+    if (provider !== "opencode" || !options.openrouter) return models;
+    return [...OPENROUTER_MODELS.filter(model => !models.some(other => other.id === model.id)), ...models];
+  };
+  if (provider === "gemini") return { models: withVision(FALLBACK_MODELS.gemini), source: "fallback" };
+  if (discovered && discovered.length) return { models: withVision(withOpenRouter(discovered)), source: "cli" };
+  return { models: withVision(withOpenRouter(FALLBACK_MODELS[provider] ?? [])), source: "fallback" };
 }

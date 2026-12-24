@@ -40,7 +40,20 @@ CLI or from the shipped one.
 
 A shipped list stands in only when the CLI could not be asked. It is a safety
 net, not a claim that a provider is ready. `default` lets the CLI choose its own
-default. The vendor decides subscription eligibility, model access, usage and
+default.
+
+Gemini offers **Auto** at the top of its list. `auto` is a model name the Gemini
+CLI knows: it chooses a model for each task instead of running one model for the
+whole session, and it is the CLI's own default. Named models still run by name.
+
+OpenRouter is an OpenCode provider, so it needs only an API key: paste your own
+key on the OpenCode card. The key is written to the OpenCode CLI's account file
+on the phone and never to the app's settings. While it is there, OpenRouter
+**Auto** (`openrouter/openrouter/auto`) and **Auto Code**
+(`openrouter/openrouter/auto-code`) join the model list. The free OpenCode
+models keep working without a key.
+
+The vendor decides subscription eligibility, model access, usage and
 billing. The app's Installed or authenticated state is not a guarantee of
 paid-plan access.
 

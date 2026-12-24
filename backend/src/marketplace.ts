@@ -542,7 +542,7 @@ export const marketplaceCatalog = [
       }
     ],
     "availability": "setup-required",
-    "setup": "Install uv first in the main terminal, then ensure uvx is in /usr/local/bin (the packaged runtime PATH). Create a Google Cloud OAuth client, enable the APIs, and add your account as a test user. Enter client credentials here. The server returns a Google sign-in link through its authentication tool; open the link in your phone browser and approve scopes. This is a third-party MIT Workspace MCP server, not a Google-supported product.",
+    "setup": "1) In the main terminal run: curl -LsSf https://astral.sh/uv/install.sh | sh — then check that uvx runs. 2) Google Cloud Console: make a project and enable the Gmail, Drive and Calendar APIs. 3) OAuth consent screen: choose External and add your own Gmail address as a test user. 4) Credentials → Create credentials → OAuth client ID → Desktop application. A Desktop client needs no redirect URI. 5) Paste the client ID and secret here and save. 6) Test the connection; the server prints a Google sign-in link. Open it in the phone browser and approve the scopes. Gmail checking without model tokens uses the same client. This is a third-party MIT Workspace MCP server, not a Google-supported product.",
     "setupUrl": "https://workspacemcp.com/quick-start"
   }
 ] as const;

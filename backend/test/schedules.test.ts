@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {mkdtemp,rm,readFile} from "node:fs/promises";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {makeSchedule,nextDaily} from "../src/schedules.js";
+import {makeSchedule,nextDaily,nextHourly} from "../src/schedules.js";
 import {Bots} from "../src/bots.js";
 import {Store} from "../src/storage.js";
 
@@ -19,6 +19,15 @@ test("daily reminders use local calendar time and do not ring twice during DST f
   const fired=Date.parse("2026-11-01T05:30Z");
   assert.equal(new Date(nextDaily("01:30","America/New_York",fired,fired)).toISOString(),"2026-11-02T06:30:00.000Z");
   assert.equal(new Date(nextDaily("02:30","America/New_York",Date.parse("2026-03-08T06:00Z"))).toISOString(),"2026-03-09T06:30:00.000Z");
+});
+test("hourly reminders repeat every one to 24 hours and skip the occurrences that passed",()=>{
+  const now=Date.parse("2026-11-01T10:00:00Z");
+  const hourly=makeSchedule("bot",{text:"Stretch",repeat:"hourly"},now);
+  assert.equal(hourly.repeat,"hourly");assert.equal(hourly.hours,1);assert.equal(hourly.nextRun,now+3600000);
+  assert.equal(makeSchedule("bot",{text:"Water",repeat:"hourly",hours:3},now).nextRun,now+3*3600000);
+  for(const input of [{repeat:"hourly",hours:0},{repeat:"hourly",hours:25},{repeat:"hourly",hours:1.5},{repeat:"hourly",hours:2,time:"17:00"},{repeat:"hourly",delay_seconds:60}])assert.throws(()=>makeSchedule("bot",{text:"Bad",...input},now));
+  // A phone that slept through two hours must not ring twice in a row.
+  const due=now+3600000;assert.equal(nextHourly(1,due+2*3600000-1000,due),due+2*3600000);
 });
 test("saved reminders survive restarts, fire while a bot is paused, cancel and advance without replaying",async()=>{
   const root=await mkdtemp(join(tmpdir(),"pocko-schedules-")),store=new Store(root);await store.init();
@@ -43,6 +52,8 @@ test("saved reminders survive restarts, fire while a bot is paused, cancel and a
     const count=bots.pendingAlerts().length;await bots.close();bots=make();await bots.init();await bots.tick(due);
     assert.equal(bots.pendingAlerts().length,count);
     const disk=JSON.parse(await readFile(join(root,"bots.json"),"utf8"));assert.equal(disk.schedules.find((s:any)=>s.id===one.id).status,"completed");
+    const hourly=await bots.schedule(bot.id,{text:"Hourly check",repeat:"hourly",hours:2});await bots.tick(hourly.nextRun);assert.equal(bots.pendingAlerts().filter(a=>a.text==="Hourly check").length,1);
+    assert.equal(bots.listSchedules(bot.id).find(s=>s.id===hourly.id)?.nextRun,hourly.nextRun+2*3600000);
     await bots.update(bot.id,{allowUrgent:false});await assert.rejects(bots.schedule(bot.id,{text:"No calls",delay_seconds:60}),/Enable ringing/);
     const ordinary=await bots.schedule(bot.id,{text:"Quiet reminder",delay_seconds:60,urgent:false});await bots.tick(ordinary.nextRun);
     assert.equal(bots.pendingAlerts().find(a=>a.text==="Quiet reminder")?.urgent,false);

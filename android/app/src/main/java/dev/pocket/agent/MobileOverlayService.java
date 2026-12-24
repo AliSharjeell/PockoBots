@@ -69,6 +69,19 @@ public class MobileOverlayService extends Service {
             PendingIntent.getService(this,action.equals("pause")?3:4,new Intent(this,MobileOverlayService.class).setAction(action),PendingIntent.FLAG_IMMUTABLE)).build());
         builder.addAction(new Notification.Action.Builder(null,"Dismiss",PendingIntent.getService(this,5,new Intent(this,MobileOverlayService.class).setAction("close"),PendingIntent.FLAG_IMMUTABLE)).build());return builder.build();
     }
+    /**
+     * The bot the floating pill shows when the caller did not name one.
+     *
+     * The pinned bot comes first, then the bot the owner opened last. Both are saved when they
+     * are chosen, so the pill also opens from the bot list and from the assistant button.
+     */
+    public static String preferredBot(Context context){
+        if(context==null)return "";
+        String pinned=context.getSharedPreferences("floating-bot",0).getString("botId","");
+        if(pinned!=null&&pinned.matches("[0-9a-f-]{36}"))return pinned;
+        String last=context.getSharedPreferences("bot-chats",0).getString("last-bot","");
+        return last!=null&&last.matches("[0-9a-f-]{36}")?last:"";
+    }
     public static boolean pinnedFor(String bot){MobileOverlayService service=instance;return service!=null&&service.pinned&&service.ownerId.equals(bot);}
     static boolean visibleFor(String bot){MobileOverlayService service=instance;return service!=null&&service.attached&&service.ownerId.equals(bot)&&service.surface.getAlpha()>0;}
     private void poll(){
@@ -90,6 +103,18 @@ public class MobileOverlayService extends Service {
                 feedback="";render();notifications.notify(2,notification(avatarBot.optString("name","Bot")+(busy()?" is working":" is ready")));
             });
         }catch(Exception error){main.post(()->{if(!closing){feedback="Connection lost. Reconnecting\u2026";render();}});}
+    }
+    /**
+     * Sends a screenshot, or a picture the owner picks, to the bot the pill shows.
+     *
+     * Android shows the consent and the photo picker only to an activity, so a small transparent
+     * one does that and closes itself. A screenshot is never taken without the owner's answer.
+     */
+    private void attach(String mode){
+        if(ownerId==null||ownerId.isEmpty()){feedback="Switch to a bot first";render();return;}
+        Intent intent=new Intent(this,OverlayAttachActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.putExtra("mode",mode==null?OverlayAttachActivity.MODE_SCREENSHOT:mode);
+        try{startActivity(intent);}catch(Exception error){feedback="Couldn't open the picture window: "+error.getMessage();render();}
     }
     private boolean mobileLive(){return !id.isEmpty()&&(task.optString("status").equals("running")||task.optString("status").equals("waiting"));}
     private JSONObject activeJob(){JSONArray jobs=botState.optJSONArray("jobs");if(jobs!=null)for(int i=0;i<jobs.length();i++){JSONObject job=jobs.optJSONObject(i);if(job!=null&&java.util.Arrays.asList("running","waiting","arming","queued").contains(job.optString("status")))return job;}return null;}
@@ -131,6 +156,7 @@ public class MobileOverlayService extends Service {
                 meta=new LinearLayout(this);meta.setGravity(Gravity.CENTER_VERTICAL);meta.setPadding(0,dp(3),0,0);
                 detail=text("",10);detail.setTextIsSelectable(false);detail.setTextColor(AgentStyle.MUTED);detail.setPadding(0,0,dp(8),0);meta.addView(detail);captions.addView(meta);
                 header.addView(captions,new LinearLayout.LayoutParams(0,-2,1));
+                if(expanded)icon(header,"floating","Switch bot",this::switchBots);
                 icon(header,expanded?"down":"up",expanded?"Collapse panel":"Expand panel",this::toggle);
                 if(expanded)icon(header,"close","Dismiss floating bot",this::dismiss);
             }
@@ -163,10 +189,30 @@ public class MobileOverlayService extends Service {
                 if(mobileLive())icon(controls,"pause","Pause Mobile Use",()->control("pause"));
                 if(mobileLive())icon(controls,"stop","Stop Mobile Use",()->control("stop"));
                 if(!mobileLive()&&job!=null)icon(controls,"stop","Stop current bot task",()->requests.execute(()->{try{api.request("POST","/bots/"+ownerId+"/jobs/"+job.optString("id")+"/cancel",new JSONObject());pollSoon();}catch(Exception error){main.post(()->{feedback=error.getMessage();render();});}}));
+                icon(controls,"mic","Speak a message",()->attach(OverlayAttachActivity.MODE_VOICE));
+                icon(controls,"camera","Take a screenshot and send it",()->attach(null));
+                icon(controls,"image","Attach a picture",()->attach(OverlayAttachActivity.MODE_IMAGE));
                 icon(controls,"open","Open bot chat",()->startActivity(new Intent(this,BotsActivity.class).putExtra("botId",ownerId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             }
         }
         sizePanel();
+    }
+    /** Quick switching between bots from the pill. Messages keep going to the bot that is shown. */
+    private void switchBots(){
+        requests.execute(()->{try{JSONObject list=(JSONObject)api.get("/bots");final JSONArray bots=list.optJSONArray("bots");main.post(()->{
+            if(closing)return;
+            if(bots==null||bots.length()==0){feedback="Make a bot first";render();return;}
+            String[] names=new String[bots.length()];for(int i=0;i<bots.length();i++)names[i]=bots.optJSONObject(i).optString("name");
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Switch bot").setItems(names,(picker,which)->switchBot(bots.optJSONObject(which).optString("id"))).create();
+            if(dialog.getWindow()!=null)dialog.getWindow().setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
+            dialog.show();
+        });}catch(Exception error){main.post(()->{if(!closing){feedback="Couldn't list bots: "+error.getMessage();render();}});}});
+    }
+    private void switchBot(String botId){
+        if(botId.isEmpty()||botId.equals(ownerId))return;
+        hideKeyboard();ownerId=botId;pinned=true;id="";activeTask="";task=new JSONObject();botState=new JSONObject();avatarBot=new JSONObject();draft="";built=false;builtAvatar="";
+        getSharedPreferences("floating-bot",0).edit().putString("botId",botId).apply();
+        render();pollSoon();
     }
     private JSONObject progress(){JSONObject session=botState.optJSONObject("session");JSONObject progress=session==null?null:session.optJSONObject("progress");return progress==null?new JSONObject():progress;}
     private String panelText(){

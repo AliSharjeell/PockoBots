@@ -20,6 +20,8 @@ export class Connectors {
   constructor(private store: Store, private oauthRedirect = "http://127.0.0.1:8787/api/oauth/mcp/callback") {
     this.github=new GitHubLogin(join(store.dir,"github-cli"),async(id,token)=>{const c=this.records.get(id);if(!c||!this.githubTarget(c)||!c.enabled||!c.oauth)throw Error("GitHub connection changed during sign-in");c.token=token;c.oauthData={tokens:{access_token:token,token_type:"Bearer"}};await this.persist();});
   }
+  /** The Google OAuth client from the Workspace connection, so the Gmail check reuses it. */
+  googleOAuth(){const c=[...this.records.values()].find(item=>item.marketplaceId==="google-workspace"&&item.enabled);const clientId=c?.env?.GOOGLE_OAUTH_CLIENT_ID,clientSecret=c?.env?.GOOGLE_OAUTH_CLIENT_SECRET;return clientId&&clientSecret?{clientId,clientSecret}:null;}
   private githubTarget(c:Connector){return c.marketplaceId==="github"&&c.transport==="http"&&c.url==="https://api.githubcopilot.com/mcp/";}
   githubStatus(id:string){this.require([id]);const c=this.records.get(id)!;if(!this.githubTarget(c))throw Error("This connection does not use GitHub device sign-in");return this.github.status(id);}
   cancelGitHub(id:string){this.require([id]);this.github.cancel(id);return {status:"cancelled"};}

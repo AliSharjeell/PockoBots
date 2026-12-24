@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 export type BotSchedule = {
   id: string; botId: string; text: string; urgent: boolean;
-  repeat: "once" | "daily"; timeZone: string; time?: string;
+  repeat: "once" | "daily" | "hourly"; timeZone: string; time?: string; hours?: number;
   nextRun: number; created: number; lastRun?: number;
   status: "active" | "completed" | "cancelled" | "failed"; error?: string;
 };
@@ -24,13 +24,24 @@ export function nextDaily(time: string, timeZone: string, after: number, lastRun
   for(let at=start;at<start+72*3600000;at+=60000){const value=local(format,at);if(value.time===time&&value.day!==lastDay)return at;}
   throw Error("Could not find the next occurrence of this local time");
 }
+/** The next hourly occurrence after `after`, counted from the last delivery. */
+export function nextHourly(hours: number, after: number, from: number) {
+  if (!Number.isInteger(hours) || hours < 1 || hours > 24) throw Error("Repeat every 1 to 24 hours");
+  let at = from + hours * 3600000;
+  while (at <= after) at += hours * 3600000;
+  return at;
+}
 export function makeSchedule(botId:string,input:any,now=Date.now()):BotSchedule {
   if(typeof input.text!=="string"||!input.text.trim()||input.text.length>4000)throw Error("Enter a reminder message of at most 4000 characters");
-  const repeat=input.repeat??"once";if(!["once","daily"].includes(repeat))throw Error("Choose once or daily");
+  const repeat=input.repeat??"once";if(!["once","daily","hourly"].includes(repeat))throw Error("Choose once, daily or hourly");
   const timeZone=input.timezone??Intl.DateTimeFormat().resolvedOptions().timeZone;
   if(typeof timeZone!=="string")throw Error("Enter an IANA timezone");clock(timeZone);
-  let nextRun:number;
-  if(repeat==="daily"){
+  let nextRun:number;let hours:number|undefined;
+  if(repeat==="hourly"){
+    if(input.delay_seconds!==undefined||input.at!==undefined||input.time!==undefined)throw Error("Hourly schedules use hours, not a delay, date or local time");
+    hours=input.hours===undefined?1:input.hours;
+    nextRun=nextHourly(hours ?? 1,now,now);
+  }else if(repeat==="daily"){
     if(input.delay_seconds!==undefined||input.at!==undefined)throw Error("Daily schedules use time (HH:mm) and timezone, not a delay or date");
     nextRun=nextDaily(input.time,timeZone,now);
   }else{
@@ -44,5 +55,5 @@ export function makeSchedule(botId:string,input:any,now=Date.now()):BotSchedule 
       if(!Number.isFinite(nextRun)||nextRun<=now)throw Error("Choose a valid future date and time");
     }
   }
-  return {id:randomUUID(),botId,text:input.text.trim(),urgent:input.urgent!==false,repeat,timeZone,time:repeat==="daily"?input.time:undefined,nextRun,created:now,status:"active"};
+  return {id:randomUUID(),botId,text:input.text.trim(),urgent:input.urgent!==false,repeat,timeZone,time:repeat==="daily"?input.time:undefined,hours:repeat==="hourly"?hours:undefined,nextRun,created:now,status:"active"};
 }

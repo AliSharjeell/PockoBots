@@ -48,7 +48,9 @@ test("a CLI that cannot be asked leaves the shipped list in place", async () => 
   assert.equal(discovered, null);
   const catalog = catalogFor("gemini", discovered);
   assert.equal(catalog.source, "fallback");
-  assert.equal(catalog.models, FALLBACK_MODELS.gemini);
+  // The shipped names and order are kept; each model also says whether it can see an image.
+  assert.deepEqual(catalog.models.map(({ vision, ...model }) => model), FALLBACK_MODELS.gemini);
+  assert.ok(catalog.models.every(model => model.vision === true));
   assert.ok(catalog.models.length > 0);
 });
 
@@ -64,7 +66,36 @@ test("Gemini shows the names the app ships, not the older ones its CLI lists", (
     { id: "gemini-2.5-pro", name: "gemini-2.5-pro", description: "" },
   ]);
   assert.equal(catalog.source, "fallback");
-  assert.deepEqual(catalog.models.map((m) => m.id), ["gemini-3.8-flash", "gemini-4-argon"]);
+  assert.deepEqual(catalog.models.map((m) => m.id), ["auto", "gemini-3.8-flash", "gemini-4-argon"]);
+});
+
+test("Auto is the first Gemini model, and a named model is still offered", () => {
+  const catalog = catalogFor("gemini", null);
+  assert.equal(catalog.models[0]?.id, "auto");
+  assert.equal(catalog.models[0]?.name, "Auto");
+  assert.ok(catalog.models.some((model) => model.id === "gemini-3.8-flash"));
+  assert.ok(catalog.models.some((model) => model.id === "gemini-4-argon"));
+  // Auto still reads images, because the CLI routes the request to a model that can.
+  assert.equal(catalog.models[0]?.vision, true);
+});
+
+test("OpenRouter's Auto models join the OpenCode list only once OpenRouter is configured", () => {
+  const plain = catalogFor("opencode", null).models.map((model) => model.id);
+  assert.ok(plain.every((id) => !id.startsWith("openrouter/")));
+  assert.ok(plain.includes("opencode/big-pickle"), "the free models stay");
+
+  const configured = catalogFor("opencode", null, { openrouter: true }).models.map((model) => model.id);
+  assert.deepEqual(configured.slice(0, 2), ["openrouter/openrouter/auto", "openrouter/openrouter/auto-code"]);
+  assert.ok(configured.includes("opencode/big-pickle"), "the free models stay");
+
+  // A model the CLI already listed is not listed a second time.
+  const fromCli = catalogFor("opencode", [{ id: "openrouter/openrouter/auto", name: "Auto", description: "" }], { openrouter: true }).models.map((model) => model.id);
+  assert.equal(fromCli.filter((id) => id === "openrouter/openrouter/auto").length, 1);
+  assert.ok(fromCli.includes("openrouter/openrouter/auto-code"));
+
+  // Another provider never gets OpenRouter's models.
+  const codex = catalogFor("codex", null, { openrouter: true }).models.map((model) => model.id);
+  assert.ok(codex.every((id) => !id.startsWith("openrouter/")));
 });
 
 test("a Claude model id becomes the name a person would say", () => {

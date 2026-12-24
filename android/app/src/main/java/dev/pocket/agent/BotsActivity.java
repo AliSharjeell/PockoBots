@@ -22,6 +22,21 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private String replyQuote="",homeSearchQuery="",pendingRead="";
     private final ArrayList<String> messageRows=new ArrayList<>();private View jumpToLatest;private MarketplaceUi marketplaceUi;private WorkingAvatarView headerAvatar;private AgentIcon composerAction;private boolean chatBusy;private JSONObject currentJob;
     private int pendingMotion=0,navigationEpoch=0;private boolean animatePage;private BotWorkspace workspace;private ChatMarkdown markdown;private final Runnable poll=()->refresh(false);
+    /** Files picked for the next message, before it is sent. */
+    private final ArrayList<PendingAttachment> pendingAttachments=new ArrayList<>();
+    private LinearLayout attachmentStrip;private androidx.activity.result.ActivityResultLauncher<String[]> filePicker;
+    private androidx.activity.result.ActivityResultLauncher<Intent> assistantRole;
+    private androidx.activity.result.ActivityResultLauncher<Intent> screenshot;
+    private androidx.activity.result.ActivityResultLauncher<String> micPermission;
+    /** True when the message being sent came from the microphone, so its reply is spoken. */
+    private boolean voiceTurn=false;
+    private androidx.activity.result.ActivityResultLauncher<String[]> memoryImport;
+    private androidx.activity.result.ActivityResultLauncher<String> memoryExport;
+    private String memoryTarget="shared",memoryExportText="";
+    private EditText privateMemoryField,sharedMemoryField;
+    private androidx.activity.result.ActivityResultLauncher<String> backupSave;
+    private androidx.activity.result.ActivityResultLauncher<String[]> backupPick;
+    private String backupText="";
     /** The provider and model lists of the chat menu, kept so a tap on them shows something at once. */
     private JSONArray providerList;private JSONObject modelCatalogue;private String modelCatalogueProvider="";
     interface Result {void done(Object value)throws Exception;}
@@ -93,9 +108,85 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         loading.addView(center,new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER));
         setContentView(loading);
     }
-    @Override public void onCreate(Bundle saved){super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}showLoadingScreen("Starting your local bots...");}
+    @Override public void onCreate(Bundle saved){
+        // The owner picks any file: an image, a video, a recording, a PDF, a document, or a text file.
+        filePicker=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),this::addAttachments);
+        assistantRole=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{});
+        micPermission=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),granted->{
+            if(granted)startVoiceInput();else Toast.makeText(this,VoiceInput.MESSAGE_DENIED,Toast.LENGTH_LONG).show();
+        });
+        memoryImport=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),uri->{
+            if(uri==null)return;
+            try{
+                String incoming;
+                try(java.io.InputStream stream=getContentResolver().openInputStream(uri)){
+                    incoming=readAll(stream);
+                }
+                EditText field=memoryField();
+                if(field==null){Toast.makeText(this,"Open a bot first",Toast.LENGTH_SHORT).show();return;}
+                String existing=field.getText().toString().trim(),extra=incoming.trim();
+                if(extra.isEmpty()){Toast.makeText(this,"That file is empty",Toast.LENGTH_SHORT).show();return;}
+                // An import adds to what is there; it never replaces it.
+                int added=existing.contains(extra)?0:extra.length();
+                if(added>0)field.setText(existing.isEmpty()?extra:existing+"\n\n"+extra);
+                saveMemory(false);
+                Toast.makeText(this,added==0?"That file is already in this memory":"Added "+added+" characters",Toast.LENGTH_SHORT).show();
+            }catch(Exception error){Toast.makeText(this,"Couldn't read that file: "+error.getMessage(),Toast.LENGTH_LONG).show();}
+        });
+        memoryExport=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/markdown"),uri->{
+            if(uri==null)return;
+            try{
+                try(java.io.OutputStream stream=getContentResolver().openOutputStream(uri)){
+                    if(stream==null)throw new java.io.IOException("no stream");
+                    stream.write(memoryExportText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                Toast.makeText(this,"Memory written to the file",Toast.LENGTH_SHORT).show();
+            }catch(Exception error){Toast.makeText(this,"Couldn't write that file: "+error.getMessage(),Toast.LENGTH_LONG).show();}
+        });
+        backupSave=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),uri->{
+            if(uri==null)return;
+            try{
+                try(java.io.OutputStream stream=getContentResolver().openOutputStream(uri)){
+                    if(stream==null)throw new java.io.IOException("no stream");
+                    stream.write(backupText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                Toast.makeText(this,"Backup written to the file",Toast.LENGTH_SHORT).show();
+            }catch(Exception error){Toast.makeText(this,"Couldn't write the backup: "+error.getMessage(),Toast.LENGTH_LONG).show();}
+        });
+        backupPick=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),uri->{
+            if(uri==null)return;
+            try{
+                String body;
+                try(java.io.InputStream stream=getContentResolver().openInputStream(uri)){
+                    body=readAll(stream);
+                }
+                final JSONObject document=new JSONObject(body);
+                new AlertDialog.Builder(this).setTitle("Restore this backup?").setMessage("It replaces the bots, memories and shared memory with what the file holds.")
+                    .setPositiveButton("Restore",(dialog,which)->request("POST","/backup/restore",document,value->{refresh(true);Toast.makeText(this,((JSONObject)value).optString("message","Restored"),Toast.LENGTH_LONG).show();}))
+                    .setNegativeButton("Cancel",null).show();
+            }catch(Exception error){Toast.makeText(this,"Couldn't read that file: "+error.getMessage(),Toast.LENGTH_LONG).show();}
+        });
+        screenshot=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{
+            if(ScreenshotPlan.afterConsent(result.getResultCode(),result.getData()!=null)!=ScreenshotPlan.CAPTURING){Toast.makeText(this,ScreenshotPlan.MESSAGE_DENIED,Toast.LENGTH_LONG).show();return;}
+            if(Build.VERSION.SDK_INT>=34)startForegroundService(new Intent(this,ScreenCaptureService.class));
+            ScreenGrabber.capture(this,result.getResultCode(),result.getData(),bitmap->{
+                if(Build.VERSION.SDK_INT>=34)stopService(new Intent(this,ScreenCaptureService.class));
+                PendingAttachment picture=bitmap==null?null:FileAttachments.fromBitmap(bitmap,"screenshot");
+                if(bitmap!=null)bitmap.recycle();
+                if(picture==null){Toast.makeText(this,ScreenshotPlan.MESSAGE_FAILED,Toast.LENGTH_LONG).show();return;}
+                pendingAttachments.add(picture);renderAttachmentChips();updateComposerAction();
+                Toast.makeText(this,"Screenshot attached",Toast.LENGTH_SHORT).show();
+            });
+        });
+        super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}
+        // The assistant button opens the floating bot and not this screen, which is the last resort.
+        if(saved==null&&Intent.ACTION_ASSIST.equals(getIntent().getAction())&&assistantOverlay()){finish();return;}
+        askForAssistantRole();
+        // One voice engine for the whole app, made once. It stays quiet until it is asked to speak.
+        VoiceSpeaker.prepare(this);
+        showLoadingScreen("Starting your local bots...");}
     @Override protected void onSaveInstanceState(Bundle out){out.putString("bot",selected);out.putString("screen",screen);out.putString("homeSearch",homeSearchQuery);super.onSaveInstanceState(out);}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(oauthReturn(intent)){selected="";screen="Marketplace";if(api!=null)showScreen("Marketplace");return;}String id=intent.getStringExtra("botId");if(id!=null&&id.matches("[0-9a-f-]{36}")){if(api==null)selected=id;else open(id);}}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(Intent.ACTION_ASSIST.equals(intent.getAction())&&assistantOverlay()){finish();return;}if(oauthReturn(intent)){selected="";screen="Marketplace";if(api!=null)showScreen("Marketplace");return;}String id=intent.getStringExtra("botId");if(id!=null&&id.matches("[0-9a-f-]{36}")){if(api==null)selected=id;else open(id);}}
     @Override protected void onResume(){super.onResume();visible=true;foreground=true;if(BotLocationService.enabled(this)){if(BotLocationService.permitted(this))try{BotLocationService.enable(this);}catch(RuntimeException ignored){}else BotLocationService.disable(this);}getSharedPreferences("bot-runtime",0).edit().putBoolean("enabled",true).apply();startForegroundService(new Intent(this,RuntimeService.class).putExtra("botsEnabled",true));connect();}
     private void connect(){if(!visible)return;if(!RuntimeService.ready){showLoadingScreen(RuntimeService.status);main.postDelayed(this::connect,1000);return;}try{api=new AgentApi((String)new JSONTokener(Io.text(new File(getFilesDir(),"state/token.json"))).nextValue());refresh(true);
         // The subscriptions screen asks for the providers of every vendor, which takes a moment.
@@ -103,19 +194,245 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         marketplaceRequest("GET","/providers",null,value->{},error->{});
     }catch(Exception e){error(e);}}
     @Override protected void onPause(){saveDraft();visible=false;foreground=false;main.removeCallbacks(poll);workspace.stop();BotBrowserInstance.flushCookies();super.onPause();}
-    @Override protected void onDestroy(){main.removeCallbacksAndMessages(null);workspace.stop();io.shutdownNow();inputs.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){VoiceInput.release();VoiceSpeaker.stop();main.removeCallbacksAndMessages(null);workspace.stop();io.shutdownNow();inputs.shutdownNow();super.onDestroy();}
     private void saveDraft(){if(composer!=null)getSharedPreferences("bot-chats",0).edit().putString("draft-"+selected,composer.getText().toString()).apply();}
     private void refresh(boolean rebuild){if(!visible||api==null)return;if(polling){main.postDelayed(()->refresh(rebuild),100);return;}polling=true;String id=selected;io.execute(()->{try{JSONObject next=api.get("/state"),nextDetail=id.isEmpty()?null:api.get("/bots/"+id);main.post(()->{polling=false;if(!visible||!id.equals(selected))return;state=next;detail=nextDetail;if(!next.optBoolean("botEngineEnabled"))request("PUT","/bots/engine",json("enabled",true),v->{});String changed=(id.isEmpty()?next.optJSONArray("bots"):nextDetail).toString()+next.optJSONArray("groups");if(rebuild||body==null){shell();signature="";}if(!signature.equals(changed)){signature=changed;if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}main.postDelayed(poll,1000);});}catch(Exception e){main.post(()->{polling=false;if(visible){main.postDelayed(poll,2000);if(rebuild)error(e);}});}});}
     private void toggleFloatingBot(){
+        // The toggle sits in the bot list too, where no chat is open. The bot the owner used last is
+        // the one the pill shows, so the toggle works from the list and from a chat.
+        String target=selected.isEmpty()?MobileOverlayService.preferredBot(this):selected;
         if(!Settings.canDrawOverlays(this)){Toast.makeText(this,"Allow display over other apps, then choose Floating bot again.",Toast.LENGTH_LONG).show();startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;}
-        boolean pinned=MobileOverlayService.pinnedFor(selected);startForegroundService(pinned?new Intent(this,MobileOverlayService.class).setAction("close"):new Intent(this,MobileOverlayService.class).putExtra("botId",selected).putExtra("expand",true));
+        if(target==null||!target.matches("[0-9a-f-]{36}")){Toast.makeText(this,"Open a bot once, then Floating bot shows it over other apps.",Toast.LENGTH_LONG).show();return;}
+        boolean pinned=MobileOverlayService.pinnedFor(target);startForegroundService(pinned?new Intent(this,MobileOverlayService.class).setAction("close"):new Intent(this,MobileOverlayService.class).putExtra("botId",target).putExtra("expand",true));
         Toast.makeText(this,pinned?"Floating bot dismissed":"Your bot stays available over other apps",Toast.LENGTH_SHORT).show();
+    }
+    /**
+     * Opens the floating bot for the Android voice-assistant button.
+     *
+     * The floating bot is what an assistant ask should show, so it opens first. Without the overlay
+     * permission there is nowhere to show it: the permission is asked for and the app opens, which
+     * is the last resort.
+     */
+    private boolean assistantOverlay(){
+        if(!Settings.canDrawOverlays(this)){
+            Toast.makeText(this,"Allow display over other apps to use the floating assistant, then press the assistant button again.",Toast.LENGTH_LONG).show();
+            try{startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(ActivityNotFoundException ignored){}
+            return false;
+        }
+        String target=MobileOverlayService.preferredBot(this);
+        if(target==null||!target.matches("[0-9a-f-]{36}")){Toast.makeText(this,"Open a bot once, then the assistant button shows it over other apps.",Toast.LENGTH_LONG).show();return false;}
+        try{startForegroundService(new Intent(this,MobileOverlayService.class).putExtra("botId",target).putExtra("expand",true));}catch(RuntimeException error){return false;}
+        return true;
+    }
+    /**
+     * Asks once, after this update, whether PockoBots becomes the default voice assistant.
+     *
+     * Android shows the owner its own dialog, and the owner can dismiss it. The question is asked
+     * one time only, and Settings keeps the same choice for anyone who changes their mind.
+     */
+    private void askForAssistantRole(){
+        if(Build.VERSION.SDK_INT<29||assistantRole==null)return;
+        android.content.SharedPreferences setup=getSharedPreferences("bot-setup",0);
+        if(setup.getBoolean("asked-assistant",false))return;
+        try{
+            android.app.role.RoleManager roles=getSystemService(android.app.role.RoleManager.class);
+            if(roles==null||!roles.isRoleAvailable(android.app.role.RoleManager.ROLE_ASSISTANT)||roles.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)){setup.edit().putBoolean("asked-assistant",true).apply();return;}
+            // The flag is saved first, so a dismissed dialog is not asked again.
+            setup.edit().putBoolean("asked-assistant",true).apply();
+            assistantRole.launch(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT));
+        }catch(Exception error){setup.edit().putBoolean("asked-assistant",true).apply();}
+    }
+    /** The models the providers already know, plus the app's default. */
+    private interface ModelPicked{void pick(String model);}
+    private void pickModel(ModelPicked done){
+        marketplaceRequest("GET","/providers",null,value->{
+            java.util.ArrayList<String> ids=new java.util.ArrayList<>(),names=new java.util.ArrayList<>();
+            ids.add("");names.add("Default (the app's model)");
+            if(value instanceof JSONArray){
+                JSONArray list=(JSONArray)value;
+                for(int i=0;i<list.length();i++){
+                    JSONObject provider=list.optJSONObject(i);if(provider==null)continue;
+                    JSONArray models=provider.optJSONArray("models");if(models==null)continue;
+                    for(int j=0;j<models.length();j++){
+                        JSONObject model=models.optJSONObject(j);if(model==null)continue;
+                        String id=model.optString("id");if(id.isEmpty())continue;
+                        ids.add(id);names.add(provider.optString("name","Provider")+" \u00b7 "+model.optString("name",id));
+                    }
+                }
+            }
+            new AlertDialog.Builder(this).setTitle("Model").setItems(names.toArray(new String[0]),(dialog,which)->done.pick(ids.get(which))).show();
+        },error->Toast.makeText(this,"Couldn't list the models",Toast.LENGTH_SHORT).show());
+    }
+    /** The Memory screen: this bot's own notes, and the memory all bots share. */
+    void memoryPage(LinearLayout content){
+        content.setPadding(dp(4),dp(6),dp(4),dp(16));
+        JSONObject bot=detail==null?null:detail.optJSONObject("bot");
+        content.addView(text("Your bot's memory",15));
+        privateMemoryField=memoryEditor(content,bot==null?"":bot.optString("memory",""),"private");
+        content.addView(text("Shared memory",15));
+        boolean isolated=bot!=null&&bot.optBoolean("isolatedMemory",false);
+        if(isolated){
+            sharedMemoryField=null;
+            content.addView(muted("Shared memory is off for this bot. Turn it on in the bot's edit screen.",12));
+        }else{
+            sharedMemoryField=memoryEditor(content,state==null?"":state.optString("sharedMemory",""),"shared");
+        }
+    }
+    private EditText memoryEditor(LinearLayout content,String value,String target){
+        EditText editor=new EditText(this);
+        editor.setText(value);editor.setMinLines(3);editor.setMaxLines(10);editor.setGravity(Gravity.TOP);editor.setTextSize(13);
+        editor.setHint(target.equals("shared")?"What every bot should remember":"What this bot should remember");
+        editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        content.addView(editor,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout actions=row();
+        actions.addView(memoryButton("Save",()->{if(target.equals(memoryTarget))memoryTarget=target;memoryTarget=target;saveMemory(true);}));
+        actions.addView(memoryButton("Clear",()->{new AlertDialog.Builder(this).setTitle("Clear this memory?").setPositiveButton("Clear",(dialog,which)->{editor.setText("");memoryTarget=target;saveMemory(false);}).setNegativeButton("Cancel",null).show();}));
+        actions.addView(memoryButton("Import",()->{memoryTarget=target;memoryImport.launch(new String[]{"text/plain","text/markdown","text/*"});}));
+        actions.addView(memoryButton("Export",()->{memoryTarget=target;memoryExportText=editor.getText().toString();memoryExport.launch("pocko-memory.md");}));
+        content.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        return editor;
+    }
+    private TextView memoryButton(String label,Runnable action){
+        TextView button=text(label,13);button.setPadding(dp(12),dp(8),dp(12),dp(8));
+        button.setTypeface(AgentStyle.font(this),Typeface.BOLD);button.setTextColor(AgentStyle.BLUE);
+        button.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,14,false));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(dp(0),-2,1f);params.rightMargin=dp(6);button.setLayoutParams(params);
+        button.setOnClickListener(v->action.run());return button;
+    }
+    private EditText memoryField(){return memoryTarget.equals("shared")?sharedMemoryField:privateMemoryField;}
+    private void saveMemory(boolean tell){
+        EditText field=memoryField();if(field==null){Toast.makeText(this,"Open a bot first",Toast.LENGTH_SHORT).show();return;}
+        String text=field.getText().toString();
+        if(memoryTarget.equals("shared")){
+            request("PUT","/memory/shared",json("text",text),saved->{state.put("sharedMemory",((JSONObject)saved).optString("text"));if(tell)Toast.makeText(this,"Shared memory saved",Toast.LENGTH_SHORT).show();});
+        }else{
+            if(selected.isEmpty()){Toast.makeText(this,"Open a bot to change its own memory",Toast.LENGTH_SHORT).show();return;}
+            request("PUT","/bots/"+selected+"/memory",json("text",text),saved->{refresh(false);if(tell)Toast.makeText(this,"Bot memory saved",Toast.LENGTH_SHORT).show();});
+        }
+    }
+    /** Reads a whole stream as text, on every Android version this app supports. */
+    private static String readAll(java.io.InputStream stream)throws java.io.IOException{
+        if(stream==null)return "";
+        java.io.ByteArrayOutputStream out=new java.io.ByteArrayOutputStream();
+        byte[] buffer=new byte[8192];int count;
+        while((count=stream.read(buffer))!=-1)out.write(buffer,0,count);
+        return new String(out.toByteArray(),java.nio.charset.StandardCharsets.UTF_8);
+    }
+    /** One JSON file with the bots, the settings and the memories. */
+    void exportBackup(){
+        requestQuiet("GET","/backup",null,value->{
+            backupText=String.valueOf(value);
+            backupSave.launch("pockobots-backup.json");
+        },()->Toast.makeText(this,"Couldn't prepare the backup",Toast.LENGTH_LONG).show(),true);
+    }
+    /** Restores a backup file after the owner confirms it. */
+    void importBackup(){
+        if(backupPick!=null)backupPick.launch(new String[]{"application/json","text/plain","*/*"});
+    }
+    /** The turns the app stopped, offered again with what they already did. */
+    private void showCheckpoints(){
+        if(thread==null||selected.isEmpty())return;
+        requestQuiet("GET","/checkpoints",null,value->{
+            if(!(value instanceof JSONArray)||thread==null)return;
+            JSONArray list=(JSONArray)value;
+            java.util.HashSet<String> dismissed=new java.util.HashSet<>(getSharedPreferences("bot-setup",0).getStringSet("dismissed-checkpoints",new java.util.HashSet<>()));
+            for(int i=0;i<list.length();i++){
+                JSONObject checkpoint=list.optJSONObject(i);if(checkpoint==null)continue;
+                if(!selected.equals(checkpoint.optString("botId")))continue;
+                String id=checkpoint.optString("id");if(id.isEmpty()||dismissed.contains(id))continue;
+                String text=checkpoint.optString("text","").trim();
+                LinearLayout card=column();card.setPadding(dp(14),dp(12),dp(14),dp(12));
+                card.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,18,true));
+                TextView title=text("Interrupted: "+(text.length()>60?text.substring(0,60)+"\u2026":text),13);title.setTextColor(AgentStyle.TEXT);card.addView(title);
+                LinearLayout actions=row();
+                TextView resume=memoryButton("Resume",()->requestQuiet("POST","/checkpoints/"+id+"/resume",null,v->refresh(true),()->Toast.makeText(this,"Couldn't resume this turn",Toast.LENGTH_LONG).show(),true));
+                TextView dismiss=memoryButton("Dismiss",()->{
+                    java.util.HashSet<String> next=new java.util.HashSet<>(getSharedPreferences("bot-setup",0).getStringSet("dismissed-checkpoints",new java.util.HashSet<>()));
+                    next.add(id);getSharedPreferences("bot-setup",0).edit().putStringSet("dismissed-checkpoints",next).apply();refresh(true);
+                });
+                actions.addView(resume);actions.addView(dismiss);card.addView(actions);
+                thread.addView(card,new LinearLayout.LayoutParams(-1,-2));
+            }
+        },()->{},false);
+    }
+    /** One explanation of battery optimization, before the first turn, and never again. */
+    private void askBatteryOnce(){
+        android.content.SharedPreferences setup=getSharedPreferences("bot-setup",0);
+        if(setup.getBoolean("battery-asked",false))return;
+        android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
+        if(power==null||power.isIgnoringBatteryOptimizations(getPackageName())){setup.edit().putBoolean("battery-asked",true).apply();return;}
+        setup.edit().putBoolean("battery-asked",true).apply();
+        new AlertDialog.Builder(this).setTitle("Keep bots working in the background")
+            .setMessage("Android can stop a long task when the screen is off. Allow PockoBots to ignore battery optimization so a bot can finish its work.")
+            .setPositiveButton("Open settings",(dialog,which)->{try{startActivity(new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}catch(Exception ignored){}})
+            .setNegativeButton("Not now",null).show();
+    }
+    /** The microphone button: asks for the microphone once, then listens for one message. */
+    void askVoiceInput(){
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED){startVoiceInput();return;}
+        if(micPermission!=null)micPermission.launch(android.Manifest.permission.RECORD_AUDIO);
+    }
+    private void startVoiceInput(){
+        if(!VoiceInput.available(this)){Toast.makeText(this,VoiceInput.MESSAGE_UNAVAILABLE,Toast.LENGTH_LONG).show();return;}
+        Toast.makeText(this,"Listening\u2026",Toast.LENGTH_SHORT).show();
+        VoiceInput.listen(this,VoicePlan.recognizerLanguage(java.util.Locale.getDefault().getLanguage()),(text,error)->{
+            if(text==null){Toast.makeText(this,error==null?VoiceInput.MESSAGE_NOT_HEARD:error,Toast.LENGTH_LONG).show();return;}
+            if(composer==null)return;
+            composer.setText(text);composer.setSelection(text.length());
+            // The owner still presses send; the reply to this turn is spoken.
+            voiceTurn=true;
+        });
+    }
+    /** The Voice section of Settings: language, rate and mute. */
+    void askVoiceSettings(){
+        android.content.SharedPreferences prefs=getSharedPreferences(VoiceSpeaker.PREFS,0);
+        LinearLayout form=column();form.setPadding(dp(16),dp(8),dp(16),0);
+        CheckBox mute=new CheckBox(this);mute.setText("Mute the voice");mute.setTextColor(AgentStyle.TEXT);mute.setChecked(prefs.getBoolean(VoiceSpeaker.KEY_MUTE,false));form.addView(mute);
+        TextView languageLabel=text("Language",13);form.addView(languageLabel);
+        String[] codes={VoicePlan.AUTOMATIC,VoicePlan.ARABIC,VoicePlan.ENGLISH,VoicePlan.FRENCH};
+        String[] names={"Automatic (follow the text)","Arabic","English","French"};
+        String current=prefs.getString(VoiceSpeaker.KEY_LANGUAGE,VoicePlan.AUTOMATIC);
+        android.widget.RadioGroup group=new android.widget.RadioGroup(this);
+        for(int i=0;i<codes.length;i++){android.widget.RadioButton choice=new android.widget.RadioButton(this);choice.setId(i+1);choice.setText(names[i]);choice.setTextColor(AgentStyle.TEXT);choice.setChecked(codes[i].equals(current));group.addView(choice);}
+        form.addView(group);
+        EditText rate=field(form,"Speech rate (0.5 to 2.0)",String.format(java.util.Locale.US,"%.1f",prefs.getFloat(VoiceSpeaker.KEY_RATE,1f)),false);
+        TextView hint=muted("The voice uses the phone's own offline voices. A missing voice is named when it is needed.",12);hint.setPadding(dp(2),0,dp(2),dp(6));form.addView(hint);
+        new AlertDialog.Builder(this).setTitle("Voice").setView(form).setPositiveButton("Save",(dialog,which)->{
+            float value=1f;try{value=Float.parseFloat(rate.getText().toString().trim());}catch(Exception ignored){}
+            int chosen=group.getCheckedRadioButtonId();
+            String code=chosen>=1&&chosen<=codes.length?codes[chosen-1]:VoicePlan.AUTOMATIC;
+            prefs.edit().putBoolean(VoiceSpeaker.KEY_MUTE,mute.isChecked()).putString(VoiceSpeaker.KEY_LANGUAGE,code).putFloat(VoiceSpeaker.KEY_RATE,VoicePlan.speechRate(value)).apply();
+            Toast.makeText(this,"Voice settings saved",Toast.LENGTH_SHORT).show();
+        }).setNegativeButton("Cancel",null).show();
+    }
+    /** Asks the owner to allow one picture of the screen, then attaches it to the next message. */
+    void takeScreenshot(){
+        if(screenshot==null)return;
+        try{screenshot.launch(ScreenGrabber.requestIntent(this));}
+        catch(Exception error){Toast.makeText(this,"This phone does not allow screenshots",Toast.LENGTH_LONG).show();}
+    }
+    /** The name every bot calls the owner: the respectful default, or the owner's own choice. */
+    void askOwnerName(){
+        JSONObject settings=state==null?null:state.optJSONObject("settings");
+        String current=settings==null?"":settings.optString("addressAs","");
+        LinearLayout form=column();form.setPadding(dp(16),dp(8),dp(16),0);
+        TextView who=text("he calls you: سيدي / sir",15);form.addView(who);
+        EditText input=field(form,"سيدي / sir",current,false);
+        TextView hint=muted("If you want him to call you by another name, write it here / إذا أردت أن يناديك باسم آخر اكتبه هنا",12);
+        hint.setPadding(dp(2),0,dp(2),dp(6));form.addView(hint);
+        new AlertDialog.Builder(this).setTitle("he calls you").setView(form).setPositiveButton("Save",(dialog,which)->{
+            String chosen=input.getText().toString().trim();
+            request("PUT","/settings",json("addressAs",chosen),saved->{state.put("settings",saved);refresh(false);Toast.makeText(this,chosen.isEmpty()?"He calls you سيدي / sir":"He calls you "+chosen,Toast.LENGTH_SHORT).show();});
+        }).setNegativeButton("Cancel",null).show();
     }
     private void chatOptions(View anchor){
         if(detail==null||detail.optJSONObject("bot")==null)return;JSONObject bot=detail.optJSONObject("bot");String botId=selected;
         LinearLayout menu=column();menu.setPadding(dp(10),dp(10),dp(10),dp(10));
         View glass=GlassControls.wrap(menu,22f,false);menu.setLayoutParams(new FrameLayout.LayoutParams(-1,-2));GlassControls.bindPopup(glass,this);
         PopupWindow popup=new PopupWindow(glass,dp(280),-2,true);popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));popup.setOutsideTouchable(true);popup.setElevation(dp(8));
+        TextView summarise=text("Summarize now",14);summarise.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(summarise);
+        summarise.setOnClickListener(v->{popup.dismiss();requestQuiet("POST","/bots/"+botId+"/summarize",null,value->{refresh(false);Toast.makeText(this,"The conversation is summarized",Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't summarize this conversation",Toast.LENGTH_LONG).show(),true);});
+        TextView memory=text("Memory",14);memory.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(memory);memory.setOnClickListener(v->{popup.dismiss();showScreen("Memory");});
         TextView floating=text(MobileOverlayService.pinnedFor(selected)?"Dismiss floating bot":"Floating bot",14);floating.setPadding(dp(10),dp(14),dp(10),dp(14));menu.addView(floating);floating.setOnClickListener(v->{popup.dismiss();toggleFloatingBot();});
         View divider=new View(this);divider.setBackgroundColor(AgentStyle.BORDER);menu.addView(divider,new LinearLayout.LayoutParams(-1,dp(1)));
         JSONObject settings=state.optJSONObject("settings");String currentProvider=settings==null?"byok":settings.optString("executionProvider","byok"),currentModel=settings==null?"default":settings.optString("providerModel","default");
@@ -182,12 +499,12 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             LinearLayout.LayoutParams modelParams=new LinearLayout.LayoutParams(-1,-2);modelParams.setMargins(dp(4),dp(2),0,dp(2));choices.addView(modelItem,modelParams);modelItem.setOnClickListener(v->{popup.dismiss();requestQuiet("PUT","/settings",json("providerModel",modelId),saved->{state.put("settings",saved);refresh(false);Toast.makeText(this,"Model set to "+model.optString("name",modelId),Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't change the model",Toast.LENGTH_SHORT).show());});}
         title.setText(modelText+"  ⌄");choices.setPadding(dp(4),dp(2),0,dp(4));popup.update(dp(280),-2);
     }
-    private void open(String id){animatePage=false;int epoch=++navigationEpoch;main.postDelayed(()->{if(epoch==navigationEpoch&&detail==null&&!selected.isEmpty()&&root!=null){LoadingSkeleton placeholder=new LoadingSkeleton(this,"chat",6);placeholder.setBackgroundColor(AgentStyle.BACK);root.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));}},160);workspace.resetDirectory();saveDraft();follow=true;replyQuote="";selected=id;screen="Chat";draft=getSharedPreferences("bot-chats",0).getString("draft-"+id,"");detail=null;signature="";composer=null;workspace.stop();main.removeCallbacks(poll);refresh(true);}
+    private void open(String id){animatePage=false;int epoch=++navigationEpoch;main.postDelayed(()->{if(epoch==navigationEpoch&&detail==null&&!selected.isEmpty()&&root!=null){LoadingSkeleton placeholder=new LoadingSkeleton(this,"chat",6);placeholder.setBackgroundColor(AgentStyle.BACK);root.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));}},160);        workspace.resetDirectory();saveDraft();follow=true;replyQuote="";selected=id;if(!id.isEmpty())getSharedPreferences("bot-chats",0).edit().putString("last-bot",id).apply();screen="Chat";draft=getSharedPreferences("bot-chats",0).getString("draft-"+id,"");detail=null;signature="";composer=null;workspace.stop();main.removeCallbacks(poll);refresh(true);}
     void showSetup(){showScreen("Permissions");}
     void showSettingsPage(String name){showScreen(name);}
     void completeSetup(){getSharedPreferences("bot-setup",0).edit().putBoolean("seen-v2",true).apply();open("");}
     void showAdvancedConnections(){connections();}
-    private boolean settingsChild(){return Arrays.asList("BYOK","Subscriptions","Permissions","Connections","Servers","Webhooks","Connect").contains(screen);}
+    private boolean settingsChild(){return Arrays.asList("BYOK","Subscriptions","Permissions","Connections","Servers","Webhooks","Connect","Memory").contains(screen);}
     private void toggleAppearance(){saveDraft();getSharedPreferences("appearance",0).edit().putString("theme",AgentStyle.dark?"light":"dark").apply();AgentStyle.applyTheme(this);setTheme(AgentStyle.dark?R.style.AppTheme:R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);pendingMotion=0;animatePage=true;shell();if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}
 
     void showScreen(String next){pendingMotion=0;animatePage=!(next.equals("Chat")&&selected.isEmpty());if(page!=null){View current=root==null?page:root;getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(current.getWindowToken(),0);current.clearFocus();}saveDraft();screen=next;signature="";shell();if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}
@@ -211,7 +528,13 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             identity.addView(avatar,new LinearLayout.LayoutParams(dp(28),dp(28)));
             TextView name=text(bot.optString("name"),17);name.setTextColor(AgentStyle.TEXT);name.setTypeface(AgentStyle.font(this),Typeface.BOLD);
             name.setSingleLine(true);name.setMaxWidth(Math.max(dp(60),getResources().getDisplayMetrics().widthPixels-dp(180)));name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            identity.addView(name);header.addView(GlassControls.wrap(identity,24f,false),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+            identity.addView(name);
+            // The model this bot uses and how full its conversation is.
+            JSONObject context=detail.optJSONObject("context");
+            String model=bot.optString("model","");
+            TextView meta=text((model.isEmpty()?"Default":model)+(context==null?"":"  "+context.optString("label")),11);
+            meta.setTextColor(AgentStyle.MUTED);identity.addView(meta);
+            header.addView(GlassControls.wrap(identity,24f,false),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
             AgentIcon menu=new AgentIcon(this,"chatmenu","Bot options",()->{});menu.setOnClickListener(this::chatOptions);
             header.addView(GlassControls.wrap(menu,28f,false),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.END|Gravity.CENTER_VERTICAL));
         }else{
@@ -252,13 +575,20 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         replyBanner.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,16,true));
         bottomBarContainer.addView(replyBanner,new LinearLayout.LayoutParams(-1,-2));
 
+        // The files of the message that is being written, each with a way to remove it.
+        attachmentStrip=row();
+        attachmentStrip.setVisibility(View.GONE);
+        attachmentStrip.setPadding(dp(6),dp(4),dp(6),dp(4));
+        bottomBarContainer.addView(attachmentStrip,new LinearLayout.LayoutParams(-1,-2));
+        renderAttachmentChips();
+
         LinearLayout bottomRow=row();
         bottomRow.setGravity(Gravity.CENTER_VERTICAL);
         bottomRow.setPadding(0,dp(4),0,dp(2));
 
         // Left: Cupertino frosted '+' action button
         AgentIcon attach=new AgentIcon(this,"plus","Conversation actions",()->{
-            CompoundMessaging.showAttachmentSheet(this,prompt->{
+            CompoundMessaging.showAttachmentSheet(this,this::pickFiles,prompt->{
                 if(composer!=null)composer.setText(prompt);
             },this::selectConnections,()->{
                 new AlertDialog.Builder(this).setTitle("Clear messages").setMessage("Clear message history for this bot?").setPositiveButton("Clear",(d,w)->{
@@ -267,6 +597,14 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             });
         });
         bottomRow.addView(GlassControls.wrap(attach,22f,false),new LinearLayout.LayoutParams(dp(42),dp(42)));
+        // One picture of the screen, attached to the next message like any other image.
+        AgentIcon shot=new AgentIcon(this,"camera","Take a screenshot",this::takeScreenshot);
+        LinearLayout.LayoutParams shotParams=new LinearLayout.LayoutParams(dp(42),dp(42));shotParams.leftMargin=dp(6);
+        bottomRow.addView(GlassControls.wrap(shot,22f,false),shotParams);
+        // One spoken message: the words go into the input, and the reply is read aloud.
+        AgentIcon mic=new AgentIcon(this,"mic","Speak your message",this::askVoiceInput);
+        LinearLayout.LayoutParams micParams=new LinearLayout.LayoutParams(dp(42),dp(42));micParams.leftMargin=dp(6);
+        bottomRow.addView(GlassControls.wrap(mic,22f,false),micParams);
 
         View space1=new View(this);
         bottomRow.addView(space1,new LinearLayout.LayoutParams(dp(8),dp(1)));
@@ -405,6 +743,11 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void inbox(){
+        // The first-run setup says what it made, or why it stopped.
+        if(state!=null){
+            String setup=state.optString("setup","");
+            if(!setup.isEmpty())body.addView(muted(setup,12));
+        }
         if(homeResults!=null&&homeResults.isAttachedToWindow()){renderInbox(homeResults);return;}
         body.removeAllViews();LinearLayout list=column();homeResults=list;
         body.addView(new AgentSearchBar(this,"Search bots and groups",homeSearchQuery,value->{homeSearchQuery=value;renderInbox(list);}));
@@ -462,7 +805,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             int unread=bot.optInt("unreadCount");if(unread>0){TextView badge=text(unread>99?"99+":String.valueOf(unread),11);badge.setTypeface(AgentStyle.font(this),Typeface.BOLD);badge.setTextColor(0xffffffff);badge.setGravity(Gravity.CENTER);badge.setPadding(dp(6),0,dp(6),0);badge.setMinWidth(dp(22));badge.setBackground(AgentStyle.surface(this,AgentStyle.BLUE,12,false));badge.setContentDescription(unread+" unread messages");indicators.addView(badge,new LinearLayout.LayoutParams(-2,dp(22)));}
             metadata.addView(indicators,new LinearLayout.LayoutParams(-1,dp(24)));item.addView(metadata,new LinearLayout.LayoutParams(dp(62),-2));
             card.addView(item);
-            card.setTag("bot-row-"+bot.optString("id"));card.setOnClickListener(v->open(bot.optString("id")));
+            card.setTag("bot-row-"+bot.optString("id"));card.setOnClickListener(v->open(bot.optString("id")));card.setOnLongClickListener(v->{botLongPress(bot);return true;});
             list.addView(card);
             View divider=new View(this);divider.setBackgroundColor(AgentStyle.BORDER);
             LinearLayout.LayoutParams rule=new LinearLayout.LayoutParams(-1,dp(1));rule.setMargins(dp(8),0,dp(8),0);list.addView(divider,rule);
@@ -474,14 +817,17 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText("Bot conversation",text.toString()));Toast.makeText(this,"Conversation copied",Toast.LENGTH_SHORT).show();
     }
     private void send(){
-        String value=composer.getText().toString().trim();if(value.isEmpty())return;
+        String value=composer.getText().toString().trim();if(value.isEmpty()&&pendingAttachments.isEmpty())return;
         if(state.optJSONObject("settings").optString("executionProvider","byok").equals("byok")&&!state.optJSONObject("settings").optBoolean("hasActiveKey",state.optJSONObject("settings").optBoolean("hasKey"))){
             new AlertDialog.Builder(this).setTitle("Connect your model").setMessage("Save your BYOK connection before sending tasks. Your draft will be kept.").setPositiveButton("Open settings",(d,n)->showScreen("Settings")).setNegativeButton("Cancel",null).show();
             return;
         }
         String id=selected;
-        request("POST","/bots/"+id+"/messages",json("text",replyQuote.isEmpty()?value:replyQuote+"\n\n"+value),v->{
+        JSONObject payload=json("text",replyQuote.isEmpty()?value:replyQuote+"\n\n"+value);
+        try{if(!pendingAttachments.isEmpty())payload.put("attachments",FileAttachments.toJson(pendingAttachments));}catch(Exception e){error(e);return;}
+        request("POST","/bots/"+id+"/messages",payload,v->{
             replyQuote="";if(replyBanner!=null){replyBanner.setVisibility(View.GONE);replyBanner.removeAllViews();}
+            pendingAttachments.clear();renderAttachmentChips();
             if(id.equals(selected)&&composer!=null){composer.setText("");if(chatScroll!=null)chatScroll.latest();}
             draft="";getSharedPreferences("bot-chats",0).edit().remove("draft-"+id).apply();
             request("POST","/bots/"+id+"/resume",json(),r->refresh(false));
@@ -510,15 +856,21 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         bubble(value,user,true,true);
     }
     private void bubble(String value,boolean user,boolean isFirst,boolean isLast){bubble(value,user,isFirst,isLast,System.currentTimeMillis());}
-    private void bubble(String value,boolean user,boolean isFirst,boolean isLast,long time){
+    private void bubble(String value,boolean user,boolean isFirst,boolean isLast,long time){bubble(value,user,isFirst,isLast,time,null);}
+    private void bubble(String value,boolean user,boolean isFirst,boolean isLast,long time,JSONArray attachments){
+        // A turn the owner sent by voice gets its answer spoken, once.
+        if(!user&&voiceTurn&&value!=null&&!value.trim().isEmpty()){voiceTurn=false;VoiceSpeaker.speak(this,value);}
         String botName=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("name"):"";
         String botAvatar=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("avatar",""):"";
         String botAccent=detail!=null&&detail.optJSONObject("bot")!=null?detail.optJSONObject("bot").optString("accent","#007AFF"):"#007AFF";
-        CompoundMessaging.renderBubble(this,thread,value,user,isFirst,isLast,botName,botAvatar,botAccent,markdown,time,(author,snippet)->{
+        CompoundMessaging.renderBubble(this,thread,value,user,isFirst,isLast,botName,botAvatar,botAccent,markdown,time,attachments,(author,snippet)->{
             setReplyQuote(author,snippet);
         });
     }
     private void renderThread(){
+        // A stopped turn is offered again at the top of the chat.
+        main.postDelayed(this::showCheckpoints,400);
+        askBatteryOnce();
         if(thread==null||detail==null||!screen.equals("Chat"))return;
         chatScroll.beginUpdate();
         JSONObject bot=detail.optJSONObject("bot");JSONArray messages=detail.optJSONArray("messages");
@@ -533,7 +885,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                 boolean isUser=message.optString("role").equals("user");
                 boolean isFirst=i==0||!messages.optJSONObject(i-1).optString("role").equals(message.optString("role"));
                 boolean isLast=i==messages.length()-1||!messages.optJSONObject(i+1).optString("role").equals(message.optString("role"));
-                bubble(message.optString("text"),isUser,isFirst,isLast,message.optLong("time"));
+                bubble(message.optString("text"),isUser,isFirst,isLast,message.optLong("time"),message.optJSONArray("attachments"));
             }
         }
         JSONObject session=detail.optJSONObject("session");
@@ -650,8 +1002,65 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         View panel=GlassControls.wrap(activity,20f,false);LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(!working&&!expanded?Math.min(dp(280),getResources().getDisplayMetrics().widthPixels-dp(72)):-1,-2);size.gravity=Gravity.CENTER_HORIZONTAL;size.setMargins(dp(12),dp(6),dp(12),dp(10));thread.addView(panel,size);
     }
     private void updateComposerAction(){
-        if(composerAction==null||composer==null)return;boolean text=!composer.getText().toString().trim().isEmpty(),stop=chatBusy&&!text;composerAction.setSymbol(stop?"stop":"send");composerAction.setContentDescription(stop?"Stop current task":"Send to bot");composerAction.setEnabled(stop||text);
+        if(composerAction==null||composer==null)return;boolean text=!composer.getText().toString().trim().isEmpty()||!pendingAttachments.isEmpty(),stop=chatBusy&&!text;composerAction.setSymbol(stop?"stop":"send");composerAction.setContentDescription(stop?"Stop current task":"Send to bot");composerAction.setEnabled(stop||text);
     }
+    /** Opens the phone's own document and photo picker. */
+    private void pickFiles(){
+        try{
+            filePicker.launch(FileAttachments.pickerTypes());
+        }catch(Exception e){error(e);}
+    }
+
+    /** Reads the picked files, shrinks images, and shows what will be sent. */
+    private void addAttachments(List<Uri> uris){
+        if(uris==null||uris.isEmpty())return;
+        io.execute(()->{
+            ArrayList<PendingAttachment> fresh=new ArrayList<>();final String[] failure={null};
+            for(Uri uri:uris){
+                if(pendingAttachments.size()+fresh.size()>=FileAttachments.MAX_FILES){failure[0]="Attach at most "+FileAttachments.MAX_FILES+" files to one message";break;}
+                try{fresh.add(FileAttachments.read(this,uri));}
+                catch(IllegalArgumentException e){failure[0]=e.getMessage();}
+                catch(Exception e){failure[0]="That file could not be read";}
+            }
+            main.post(()->{
+                pendingAttachments.addAll(fresh);
+                renderAttachmentChips();
+                updateComposerAction();
+                if(failure[0]!=null)Toast.makeText(this,failure[0],Toast.LENGTH_LONG).show();
+                else if(!fresh.isEmpty())Toast.makeText(this,fresh.size()+(fresh.size()==1?" file attached":" files attached"),Toast.LENGTH_SHORT).show();
+            });
+        });
+    }
+
+    /** Draws the chips of the files that will travel with the next message. */
+    private void renderAttachmentChips(){
+        if(attachmentStrip==null)return;
+        attachmentStrip.removeAllViews();
+        attachmentStrip.setVisibility(pendingAttachments.isEmpty()?View.GONE:View.VISIBLE);
+        HorizontalScrollView scroll=new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips=row();
+        scroll.addView(chips);
+        attachmentStrip.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
+        for(int i=0;i<pendingAttachments.size();i++){
+            PendingAttachment file=pendingAttachments.get(i);
+            LinearLayout chip=row();
+            chip.setGravity(Gravity.CENTER_VERTICAL);
+            chip.setPadding(dp(10),dp(6),dp(6),dp(6));
+            chip.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,16,true));
+            TextView label=text((file.getKind().equals("image")?"🖼 ":"📎 ")+file.getName(),12);
+            label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);label.setMaxWidth(dp(190));
+            chip.addView(label);
+            TextView remove=text("✕",13);remove.setContentDescription("Remove "+file.getName());remove.setPadding(dp(8),0,dp(6),0);
+            chip.addView(remove);
+            LinearLayout.LayoutParams chipParams=new LinearLayout.LayoutParams(-2,-2);
+            chipParams.setMargins(0,0,dp(6),0);
+            chips.addView(chip,chipParams);
+            int index=i;
+            remove.setOnClickListener(v->{pendingAttachments.remove(index);renderAttachmentChips();updateComposerAction();});
+        }
+    }
+
     private void handleComposerAction(){
         if(chatBusy&&composer!=null&&composer.getText().toString().trim().isEmpty()){if(currentJob!=null)request("POST","/bots/"+selected+"/jobs/"+currentJob.optString("id")+"/cancel",json(),value->refresh(false));}else send();
     }
@@ -787,11 +1196,36 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             expRow.addView(chip,lp);
         }
 
+        // The model this bot runs on, and the owner's own instructions for it.
+        final String[] chosenModel={bot==null?"":bot.optString("model","")};
+        TextView modelRow=text("Model: "+(chosenModel[0].isEmpty()?"Default":chosenModel[0]),14);
+        modelRow.setPadding(dp(10),dp(10),dp(10),dp(10));form.addView(modelRow);
+        modelRow.setOnClickListener(v->pickModel(picked->{chosenModel[0]=picked;modelRow.setText("Model: "+(picked.isEmpty()?"Default":picked));}));
         EditText role=field(form,"Instructions",create?"":bot.optString("role"),false);
         role.setSingleLine(false);
         role.setMinLines(3);
         role.setGravity(Gravity.TOP);
         role.setHint("What should this bot help you with?");
+        EditText custom=field(form,"Custom instructions / تعليمات خاصة",create?"":bot.optString("systemPrompt",""),false);
+        custom.setSingleLine(false);custom.setMinLines(2);custom.setGravity(Gravity.TOP);
+        TextView customHint=muted("Added after the built-in instructions, before memory. / تُضاف بعد التعليمات الأساسية وقبل الذاكرة.",12);customHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(customHint);
+        // Shared memory: on by default, so every bot knows what the others were told.
+        CheckBox sharedMemorySwitch=new CheckBox(this);sharedMemorySwitch.setText("Shared memory");sharedMemorySwitch.setTextColor(AgentStyle.TEXT);sharedMemorySwitch.setChecked(!(bot!=null&&bot.optBoolean("isolatedMemory",false)));form.addView(sharedMemorySwitch);
+        TextView sharedHint=muted("He remembers what all your bots know. Turn it off to keep his memory private to this bot. / يتذكّر ما تعرفه كل بوتاتك. أطفئه ليبقى تذكّره خاصّا بهذا البوت.",12);sharedHint.setPadding(dp(2),0,dp(2),dp(6));form.addView(sharedHint);
+
+        if(create){
+            form.addView(text("Start from a template",13));
+            LinearLayout presets=row();presets.setPadding(0,dp(2),0,dp(8));form.addView(presets);
+            marketplaceRequest("GET","/bots/templates",null,value->{
+                if(!(value instanceof JSONArray))return;JSONArray templates=(JSONArray)value;
+                for(int i=0;i<templates.length();i++){JSONObject template=templates.optJSONObject(i);if(template==null)continue;
+                    TextView chip=text(template.optString("name"),12);chip.setPadding(dp(12),dp(6),dp(12),dp(6));chip.setTypeface(AgentStyle.font(this),Typeface.BOLD);
+                    chip.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,14,false));chip.setTextColor(AgentStyle.MUTED);
+                    chip.setOnClickListener(v->{name.setText(template.optString("name"));role.setText(template.optString("role"));
+                        for(int c=0;c<presets.getChildCount();c++){View other=presets.getChildAt(c);if(other instanceof TextView){((TextView)other).setBackground(AgentStyle.surface(this,other==chip?AgentStyle.BLUE:AgentStyle.PANEL,14,false));((TextView)other).setTextColor(other==chip?0xFFFFFFFF:AgentStyle.MUTED);}}});
+                    LinearLayout.LayoutParams chipParams=new LinearLayout.LayoutParams(-2,-2);chipParams.rightMargin=dp(6);presets.addView(chip,chipParams);}
+            },error->{});
+        }
 
         final boolean[] submitted={false};
         final Dialog[] dialogRef={sheet.dialog};
@@ -811,6 +1245,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                      "kind","unified",
                      "allowShell",create||bot.optBoolean("allowShell",true),
                      "allowUrgent",create||bot.optBoolean("allowUrgent",true),
+                     "isolatedMemory",!sharedMemorySwitch.isChecked(),
+                     "model",chosenModel[0],
+                     "systemPrompt",custom.getText().toString().trim(),
                      "dailyLimit",create?0:bot.optInt("dailyLimit",0)),
                 result->{
                     if(dialogRef[0]!=null)try{dialogRef[0].dismiss();}catch(Exception ignored){}
@@ -819,6 +1256,20 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         };
 
         sheet.action(create?"Create bot":"Save",submit,true);sheet.action("Cancel",sheet.dialog::dismiss,false);sheet.show();
+    }
+    /** A long press on a bot pins it over other apps, opens it, or changes its preferences. */
+    private void botLongPress(JSONObject bot){
+        String id=bot.optString("id"),name=bot.optString("name");boolean pinned=MobileOverlayService.pinnedFor(id);
+        String[] actions={pinned?"Dismiss floating bot":"Pin as floating bot","Open chat","Bot preferences"};
+        new AlertDialog.Builder(this).setTitle(name).setItems(actions,(dialog,which)->{
+            if(which==0){
+                if(pinned){startForegroundService(new Intent(this,MobileOverlayService.class).setAction("close"));Toast.makeText(this,"Floating bot dismissed",Toast.LENGTH_SHORT).show();return;}
+                if(!Settings.canDrawOverlays(this)){Toast.makeText(this,"Allow display over other apps, then pin again.",Toast.LENGTH_LONG).show();startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));return;}
+                startForegroundService(new Intent(this,MobileOverlayService.class).putExtra("botId",id));
+                Toast.makeText(this,name+" stays available over other apps",Toast.LENGTH_SHORT).show();
+            }else if(which==1)open(id);
+            else editBot(bot);
+        }).show();
     }
     private void botOptions(JSONObject bot){
         LinearLayout form=column();form.setPadding(dp(16),dp(12),dp(16),dp(16));

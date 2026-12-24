@@ -55,7 +55,25 @@ export type Settings = {
   apiKey: string;
   contextWindow: number;
   maxTokens: number;
+  /** Set when the owner's own model can look at images. Media is sent only then. */
+  vision?: boolean;
+  /** Choose the model and effort by rule: cheap for routines, strong for coding, vision for images. */
+  autoRoute?: boolean;
+  /** The name a bot calls the owner. Empty means "سيدي" in Arabic and "sir" in English. */
+  addressAs?: string;
 };
+
+/**
+ * How every bot speaks to the owner.
+ *
+ * The owner is addressed with respect, "سيدي" in Arabic and "sir" in English, unless the owner
+ * wrote another name in Settings. The line is one sentence, so every provider reads it the same way.
+ */
+export function ownerAddressLine(addressAs?: string): string {
+  const name = String(addressAs ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 60);
+  if (!name) return 'Address the owner as "سيدي" in Arabic and "sir" in English. Never address the owner by a bare first name or informally.';
+  return `Address the owner as "${name.replace(/["`]/g, "")}", and as "سيدي" in Arabic and "sir" in English. Never address the owner by a bare first name or informally.`;
+}
 export const defaults: Settings = {
   provider: "openai",
   api: "openai-responses",
@@ -64,6 +82,7 @@ export const defaults: Settings = {
   apiKey: "",
   contextWindow: 128000,
   maxTokens: 8192,
+  addressAs: "",
 };
 export function validateSettings(input: any, previous: Settings): Settings {
   const s = {
@@ -77,7 +96,14 @@ export function validateSettings(input: any, previous: Settings): Settings {
         : input.apiKey,
   };
   s.executionProvider ??= "byok"; s.providerModel ??= "default";
+  if (input.vision !== undefined && typeof input.vision !== "boolean") throw Error("Invalid image setting");
+  s.vision = s.vision === true;
+  if (input.autoRoute !== undefined && typeof input.autoRoute !== "boolean") throw Error("Invalid automatic choice setting");
+  s.autoRoute = s.autoRoute === true;
   if (!["byok","codex","claude","opencode","gemini","grok","cursor"].includes(s.executionProvider) || typeof s.providerModel !== "string" || s.providerModel.length > 200) throw Error("Invalid execution provider or provider model");
+  if (input.addressAs !== undefined && typeof input.addressAs !== "string") throw Error("Invalid name for the owner");
+  // The name is one line of text, so a pasted paragraph cannot take over the instructions.
+  s.addressAs = String(s.addressAs ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, 60);
   if (input.clearKey === true) s.apiKey = "";
   if (
     !["openai", "anthropic"].includes(s.provider) ||
@@ -121,6 +147,9 @@ export function validateSettings(input: any, previous: Settings): Settings {
     apiKey: s.apiKey,
     contextWindow: s.contextWindow,
     maxTokens: s.maxTokens,
+    vision: s.vision,
+    autoRoute: s.autoRoute,
+    addressAs: s.addressAs,
   };
 }
 export function publicSettings(s: Settings) {

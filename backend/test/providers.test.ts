@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp,rm,writeFile,chmod } from "node:fs/promises";
+import { access,mkdir,mkdtemp,readFile,rm,writeFile,chmod } from "node:fs/promises";
 import { MobileTasks } from "../src/mobile-tasks.js";
 import http from "node:http";
 import { Workspace } from "../src/workspace.js";
@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { Type } from "typebox";
-import { FREE_TIER_PROVIDERS, SubscriptionProviders, executeProvider, installCommand, providerCatalog, providerText, registerProviderRoutes } from "../src/providers.js";
+import { FREE_TIER_PROVIDERS, SubscriptionProviders, executeProvider, geminiApiKey, geminiAuthenticated, geminiModelArgs, installCommand, looksLikeOpenRouterKey, openCodeSignedIn, openRouterKey, providerCatalog, providerText, registerProviderRoutes, saveOpenRouterKey, signedInFromOutput } from "../src/providers.js";
 import { Store, defaults, validateSettings } from "../src/storage.js";
 import { FALLBACK_MODELS } from "../src/provider-models.js";
 
@@ -165,4 +165,215 @@ test("OpenCode runs its free models without an account",()=>{
  for(const id of ["codex","claude","gemini","grok","cursor"])assert.equal(FREE_TIER_PROVIDERS.has(id),false,id+" needs an account");
  assert.ok(FALLBACK_MODELS.opencode.length>8);
  assert.ok(FALLBACK_MODELS.opencode.every(m=>m.id.startsWith("opencode/")));
+});
+
+test("Auto is passed to the Gemini CLI as a model, and a named model is passed as it is",()=>{
+ assert.deepEqual(geminiModelArgs("auto"),["--model","auto"]);
+ assert.deepEqual(geminiModelArgs("gemini-3.8-flash"),["--model","gemini-3.8-flash"]);
+ // The CLI's own default is Auto, so a provider default names nothing.
+ assert.deepEqual(geminiModelArgs("default"),[]);
+ assert.deepEqual(geminiModelArgs(""),[]);
+ assert.deepEqual(geminiModelArgs(undefined),[]);
+});
+
+test("an OpenRouter key is kept in the OpenCode account file, and its models follow it",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-openrouter-"));const before={XDG:process.env.XDG_DATA_HOME,KEY:process.env.OPENROUTER_API_KEY};
+ process.env.XDG_DATA_HOME=dir;delete process.env.OPENROUTER_API_KEY;
+ try{
+  assert.equal(await openRouterKey(),"");
+  assert.equal(looksLikeOpenRouterKey("sk-or-v1-abcdefghij"),true);
+  assert.equal(looksLikeOpenRouterKey("sk-or-v1-"),false);
+  assert.equal(looksLikeOpenRouterKey("sk-live-abcdefghij"),false);
+  // A key that is not an OpenRouter key is refused with the place to get one.
+  await assert.rejects(saveOpenRouterKey("hello"),/openrouter\.ai\/settings\/keys/);
+  await saveOpenRouterKey("  sk-or-v1-abcdefghij  ");
+  const saved=JSON.parse(await readFile(join(dir,"opencode","auth.json"),"utf8"));
+  assert.deepEqual(saved,{openrouter:{type:"api",key:"sk-or-v1-abcdefghij"}});
+  assert.equal(await openRouterKey(),"sk-or-v1-abcdefghij");
+  // Every other account in the file is kept, and a new key replaces the old one.
+  await writeFile(join(dir,"opencode","auth.json"),JSON.stringify({anthropic:{type:"oauth",refresh:"r",access:"a"},openrouter:{type:"api",key:"sk-or-v1-oldoldold"}}));
+  await saveOpenRouterKey("sk-or-v1-newnewnew");
+  const kept=JSON.parse(await readFile(join(dir,"opencode","auth.json"),"utf8"));
+  assert.deepEqual(kept.anthropic,{type:"oauth",refresh:"r",access:"a"});
+  assert.equal(kept.openrouter.key,"sk-or-v1-newnewnew");
+  // The environment is the CLI's other way in, and it is read first.
+  process.env.OPENROUTER_API_KEY="sk-or-v1-fromenv1234";
+  assert.equal(await openRouterKey(),"sk-or-v1-fromenv1234");
+ }finally{
+  if(before.XDG===undefined)delete process.env.XDG_DATA_HOME;else process.env.XDG_DATA_HOME=before.XDG;
+  if(before.KEY===undefined)delete process.env.OPENROUTER_API_KEY;else process.env.OPENROUTER_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test("an OpenRouter account in the OpenCode file counts as a signed-in account",()=>{
+ assert.equal(openCodeSignedIn({openrouter:{type:"api",key:"sk-or-v1-abcdefghij"}}),true);
+ assert.equal(openCodeSignedIn({anthropic:{type:"oauth",refresh:"r"}}),true);
+ assert.equal(openCodeSignedIn({openrouter:{type:"api"}}),false);
+ assert.equal(openCodeSignedIn({}),false);
+ assert.equal(openCodeSignedIn(null),false);
+});
+
+test("a Gemini account saved under another home is still found",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-gemini-home-"));const empty=join(dir,"empty"),other=join(dir,"other");
+ await mkdir(empty,{recursive:true});await mkdir(join(other,".gemini"),{recursive:true});
+ const before={HOME:process.env.HOME,GEMINI_HOME:process.env.GEMINI_CLI_HOME,KEY:process.env.GEMINI_API_KEY};
+ process.env.HOME=empty;process.env.GEMINI_CLI_HOME=other;delete process.env.GEMINI_API_KEY;
+ try{
+  assert.equal(await geminiAuthenticated(),false);
+  // The terminal that signed in had another home than the backend has now.
+  await writeFile(join(other,".gemini","oauth_creds.json"),JSON.stringify({refresh_token:"token"}));
+  assert.equal(await geminiAuthenticated(),true);
+  // An API key stored there counts as well.
+  await writeFile(join(other,".gemini",".env"),"GEMINI_API_KEY=other-home-key\n");
+  assert.equal(await geminiApiKey(),"other-home-key");
+ }finally{
+  if(before.HOME===undefined)delete process.env.HOME;else process.env.HOME=before.HOME;
+  if(before.GEMINI_HOME===undefined)delete process.env.GEMINI_CLI_HOME;else process.env.GEMINI_CLI_HOME=before.GEMINI_HOME;
+  if(before.KEY===undefined)delete process.env.GEMINI_API_KEY;else process.env.GEMINI_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test("an OpenCode account file is found under the CLI's documented home",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-opencode-home-"));const home=join(dir,"home");
+ await mkdir(join(home,".local","share","opencode"),{recursive:true});
+ const before={HOME:process.env.HOME,XDG:process.env.XDG_DATA_HOME,KEY:process.env.OPENROUTER_API_KEY};
+ process.env.HOME=home;delete process.env.XDG_DATA_HOME;delete process.env.OPENROUTER_API_KEY;
+ try{
+  await writeFile(join(home,".local","share","opencode","auth.json"),JSON.stringify({openrouter:{type:"api",key:"sk-or-v1-homelook"}}));
+  assert.equal(await openRouterKey(),"sk-or-v1-homelook");
+ }finally{
+  if(before.HOME===undefined)delete process.env.HOME;else process.env.HOME=before.HOME;
+  if(before.XDG===undefined)delete process.env.XDG_DATA_HOME;else process.env.XDG_DATA_HOME=before.XDG;
+  if(before.KEY===undefined)delete process.env.OPENROUTER_API_KEY;else process.env.OPENROUTER_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test("Refresh reads a provider's account again, so a CLI sign-in shows as signed in",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-refresh-"));const home=join(dir,"home"),bin=join(dir,"bin");
+ await mkdir(home,{recursive:true});await mkdir(bin,{recursive:true});
+ // A Gemini CLI that answers nothing: the files are the only account it has.
+ await writeFile(join(bin,"gemini"),"#!/bin/sh\nexit 1\n");await chmod(join(bin,"gemini"),0o755);
+ const before={PATH:process.env.PATH,HOME:process.env.HOME,GEMINI_HOME:process.env.GEMINI_CLI_HOME,KEY:process.env.GEMINI_API_KEY};
+ process.env.PATH=bin+":"+before.PATH;process.env.HOME=home;delete process.env.GEMINI_CLI_HOME;delete process.env.GEMINI_API_KEY;
+ try{
+  const providers=new SubscriptionProviders();
+  const waitFor=async(want:boolean)=>{const deadline=Date.now()+8000;let row:any=null;
+   while(Date.now()<deadline){const rows=await providers.status(true);row=rows.find(r=>r.id==="gemini");if(row?.signInKnown&&row.authenticated===want)return row;await new Promise(r=>setTimeout(r,100));}
+   return row;};
+  assert.equal((await waitFor(false))?.authenticated,false);
+  await mkdir(join(home,".gemini"),{recursive:true});
+  await writeFile(join(home,".gemini","oauth_creds.json"),JSON.stringify({refresh_token:"token"}));
+  // The same refresh the screen's button asks for.
+  assert.equal((await waitFor(true))?.authenticated,true);
+ }finally{
+  process.env.PATH=before.PATH;if(before.HOME===undefined)delete process.env.HOME;else process.env.HOME=before.HOME;
+  if(before.GEMINI_HOME===undefined)delete process.env.GEMINI_CLI_HOME;else process.env.GEMINI_CLI_HOME=before.GEMINI_HOME;
+  if(before.KEY===undefined)delete process.env.GEMINI_API_KEY;else process.env.GEMINI_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test("a Gemini API key counts as a signed-in account, like an OAuth token does",async()=>{
+ const home=await mkdtemp(join(tmpdir(),"pocko-gemini-"));const before=process.env.HOME;const beforeKey=process.env.GEMINI_API_KEY;
+ process.env.HOME=home;delete process.env.GEMINI_API_KEY;
+ try{
+  assert.equal(await geminiAuthenticated(),false);
+  await mkdir(join(home,".gemini"),{recursive:true});
+  await writeFile(join(home,".gemini","settings.json"),JSON.stringify({security:{auth:{selectedType:"gemini-api-key"}}}));
+  await writeFile(join(home,".gemini",".env"),"GEMINI_API_KEY=stored-key-123\n");
+  assert.equal(await geminiApiKey(),"stored-key-123");
+  assert.equal(await geminiAuthenticated(),true);
+  await rm(join(home,".gemini",".env"));
+  process.env.GEMINI_API_KEY="env-key-456";
+  assert.equal(await geminiApiKey(),"env-key-456");
+  assert.equal(await geminiAuthenticated(),true);
+  delete process.env.GEMINI_API_KEY;
+  await writeFile(join(home,".gemini","oauth_creds.json"),JSON.stringify({refresh_token:"token"}));
+  assert.equal(await geminiAuthenticated(),true);
+ }finally{process.env.HOME=before;if(beforeKey===undefined)delete process.env.GEMINI_API_KEY;else process.env.GEMINI_API_KEY=beforeKey;await rm(home,{recursive:true,force:true});}
+});
+
+test("a sign-in state that nobody reported stays unknown instead of signed out",async()=>{
+ assert.equal(signedInFromOutput(""),null);
+ assert.equal(signedInFromOutput("Not logged in. Run grok login."),false);
+ assert.equal(signedInFromOutput("Signed in as dev@example.com"),true);
+ assert.equal(signedInFromOutput("Account: dev@example.com"),true);
+ assert.equal(signedInFromOutput("Fetching status..."),null);
+ // A CLI that never answers is unknown, so the screen keeps checking.
+ const slow=await new SubscriptionProviders(()=>({command:process.execPath,args:[]})).status(true);
+ assert.ok(Array.isArray(slow));
+});
+
+test("a provider's own words on stderr reach the error, with secrets redacted",async()=>{
+ const secret="sk-live-abcdef1234567890";
+ process.env.POCKO_TEST_SECRET_KEY=secret;
+ try{
+  await assert.rejects(
+   executeProvider(process.execPath,["-e",`console.error("auth failed for ${secret}");process.exit(2)`],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal}),
+   (error:any)=>{const message=String(error.message);assert.match(message,/Provider CLI stopped \(2\)/);assert.match(message,/auth failed for/);assert.doesNotMatch(message,/sk-live-abcdef/);return true;}
+  );
+ }finally{delete process.env.POCKO_TEST_SECRET_KEY;}
+});
+
+test("an error event is a failure and silence is stopped with a clear message",async()=>{
+ await assert.rejects(executeProvider(process.execPath,["-e",'console.log(JSON.stringify({type:"error",error:{message:"Free usage limit reached"}}))'],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal}),/Free usage limit reached/);
+ const started=Date.now();
+ await assert.rejects(executeProvider(process.execPath,["-e","setInterval(()=>{},1000)"],{cwd:tmpdir(),env:process.env,signal:new AbortController().signal,idleTimeoutMs:300}),/stopped responding: no output/);
+ assert.ok(Date.now()-started<15000,"the idle stop is timely");
+});
+
+const fileSeen=async(path:string)=>{try{await access(path);return true;}catch{return false;}};
+
+test("OpenCode and Gemini read their account from a file and never run a login probe",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-files-"));const home=join(dir,"home"),bin=join(dir,"bin");
+ await mkdir(home,{recursive:true});await mkdir(bin,{recursive:true});
+ const marker=join(dir,"login-probe");
+ const script="#!/bin/sh\ncase \"$1\" in login|auth) touch \""+marker+"\" ;; esac\nexit 1\n";
+ for(const name of ["opencode","gemini"]){await writeFile(join(bin,name),script);await chmod(join(bin,name),0o755);}
+ const before={PATH:process.env.PATH,HOME:process.env.HOME,XDG:process.env.XDG_DATA_HOME,KEY:process.env.GEMINI_API_KEY};
+ process.env.PATH=bin+":"+before.PATH;process.env.HOME=home;delete process.env.XDG_DATA_HOME;delete process.env.GEMINI_API_KEY;
+ try{
+  const providers=new SubscriptionProviders();
+  await providers.status(true);
+  const deadline=Date.now()+8000;let rows:any[]=[];
+  while(Date.now()<deadline){
+   rows=await providers.status(true);
+   if(rows.find(r=>r.id==="opencode")?.signInKnown&&rows.find(r=>r.id==="gemini")?.signInKnown)break;
+   await new Promise(r=>setTimeout(r,100));
+  }
+  const opencode=rows.find(r=>r.id==="opencode"),gemini=rows.find(r=>r.id==="gemini");
+  // A file is the whole answer, so a missing file is signed out, not unknown.
+  assert.equal(opencode.installed,true);assert.equal(opencode.signInKnown,true);assert.equal(opencode.authenticated,false);
+  assert.equal(gemini.installed,true);assert.equal(gemini.signInKnown,true);assert.equal(gemini.authenticated,false);
+  assert.equal(await fileSeen(marker),false,"neither CLI was started for a login probe");
+ }finally{
+  process.env.PATH=before.PATH;if(before.HOME===undefined)delete process.env.HOME;else process.env.HOME=before.HOME;
+  if(before.XDG===undefined)delete process.env.XDG_DATA_HOME;else process.env.XDG_DATA_HOME=before.XDG;
+  if(before.KEY===undefined)delete process.env.GEMINI_API_KEY;else process.env.GEMINI_API_KEY=before.KEY;
+  await rm(dir,{recursive:true,force:true});
+ }
+});
+
+test("a slow CLI does not hold another provider's sign-in answer",{skip:process.platform==="win32"},async()=>{
+ const dir=await mkdtemp(join(tmpdir(),"pocko-slow-"));const bin=join(dir,"bin");
+ await mkdir(bin,{recursive:true});
+ await writeFile(join(bin,"codex"),"#!/bin/sh\nsleep 30\n");await chmod(join(bin,"codex"),0o755);
+ await writeFile(join(bin,"claude"),"#!/bin/sh\ncase \"$1\" in auth) echo \"Signed in as dev@example.com\";; --version) echo \"1.2.3\";; esac\nexit 0\n");await chmod(join(bin,"claude"),0o755);
+ const before=process.env.PATH;process.env.PATH=bin+":"+before;
+ try{
+  const providers=new SubscriptionProviders();await providers.status(true);
+  const start=Date.now();let claude:any=null,codexKnown:boolean|null=null;
+  while(Date.now()-start<6000){
+   const rows=await providers.status(true);
+   claude=rows.find(r=>r.id==="claude");const codex=rows.find(r=>r.id==="codex");
+   if(claude?.signInKnown){codexKnown=!!codex?.signInKnown;break;}
+   await new Promise(r=>setTimeout(r,100));
+  }
+  // Claude's answer arrives while Codex is still inside its slow probe.
+  assert.equal(claude?.signInKnown,true);assert.equal(claude?.authenticated,true);
+  assert.equal(codexKnown,false,"the hung CLI is still unknown, not signed out");
+ }finally{process.env.PATH=before;await rm(dir,{recursive:true,force:true});}
 });

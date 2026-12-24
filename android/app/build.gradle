@@ -1,6 +1,12 @@
 plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android'; id 'org.jetbrains.kotlin.plugin.compose' }
 def runtimeAbi = providers.gradleProperty('runtimeAbi').orNull
 def repoRoot = rootProject.projectDir.parentFile
+// CI restores one stable development keystore from the Actions cache and passes
+// it in through these variables. Without them Gradle falls back to the
+// throwaway debug key, as before.
+def devKeystorePath = System.getenv('POCKO_KEYSTORE_PATH')
+def devKeystorePassword = System.getenv('POCKO_KEYSTORE_PASSWORD')
+def devKeystoreAlias = System.getenv('POCKO_KEY_ALIAS') ?: 'pocket-agent'
 tasks.register('bundleBackend', Exec) {
     workingDir repoRoot
     commandLine System.getProperty('os.name').toLowerCase().contains('windows') ? ['cmd', '/c', 'npm.cmd', 'run', 'build:android'] : ['npm', 'run', 'build:android']
@@ -28,10 +34,33 @@ android {
     compileSdk 36
     ndkVersion '27.2.12479018'
     externalNativeBuild { ndkBuild { path file('src/main/cpp/Android.mk') } }
-    defaultConfig { applicationId providers.gradleProperty('qaInstall').isPresent() ? 'dev.pocket.agent.qa' : 'dev.pocket.agent'; minSdk 26; targetSdk 35; versionCode 8; versionName '0.2' }
+    defaultConfig { applicationId providers.gradleProperty('qaInstall').isPresent() ? 'dev.pocket.agent.qa' : 'dev.pocket.agent'; minSdk 26; targetSdk 35; versionCode 10; versionName '0.2' }
     defaultConfig { testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner' }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    buildTypes { release { minifyEnabled false } }
+    // Firmware installers, MIUI included, are happier with all three signature
+    // schemes present. AGP turns v1 off on its own once minSdk is 24 or higher.
+    signingConfigs {
+        dev {
+            if (devKeystorePath != null) {
+                storeFile file(devKeystorePath)
+                storePassword devKeystorePassword
+                keyAlias devKeystoreAlias
+                keyPassword devKeystorePassword
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (devKeystorePath != null) signingConfig signingConfigs.dev
+        }
+        debug {
+            if (devKeystorePath != null) signingConfig signingConfigs.dev
+        }
+    }
     sourceSets.main.java.srcDir '../terminal/src/main/java'
     sourceSets.main.java.srcDir '../../third_party/artemis/helper'
     if (providers.gradleProperty('enableMobileUse').isPresent()) {
@@ -74,6 +103,8 @@ dependencies {
     implementation 'com.google.zxing:core:3.5.3'
     androidTestImplementation 'androidx.test:runner:1.6.2'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    // The rules of a screenshot are checked on the computer, without a phone.
+    testImplementation 'junit:junit:4.13.2'
 }
 
 tasks.register('buildProotLoader', Exec) {
@@ -91,7 +122,9 @@ tasks.register('verifyPackagedRuntime') {
     dependsOn 'buildProotLoader'
     doLast {
         if (!project.hasProperty('compileOnly')) {
-            if (!file('src/main/assets/backend/server.js').exists()) throw new GradleException('Generate the packaged backend with npm ci && npm run build:android, or runtime/package.py.')
+            ['server.js', 'terminal_bridge.py', 'agent_reach_launcher.py', 'agent-reach-lock.json', 'agent-reach-vendor.zip'].each { name ->
+                if (!file("src/main/assets/backend/${name}").exists()) throw new GradleException("Missing packaged backend asset: backend/${name}. Run npm ci && npm run build:android, or runtime/package.py.")
+            }
             def abis = (runtimeAbi != null ? [runtimeAbi] : ['arm64-v8a', 'x86_64']).findAll { file("src/main/assets/runtime/${it}.zip").exists() }
             if (abis.empty) throw new GradleException('Run python3 runtime/package.py arm64 (or amd64) before building the standalone APK.')
             abis.each { abi ->
