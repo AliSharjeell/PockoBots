@@ -46,10 +46,16 @@ data class DockTabItem(
 
 val DockTabs = listOf(
     DockTabItem("Home", R.drawable.phosphor_house_regular, R.drawable.phosphor_house_fill),
+    DockTabItem("Spaces", R.drawable.phosphor_squares_four_regular, R.drawable.phosphor_squares_four_fill),
     DockTabItem("Marketplace", R.drawable.phosphor_storefront_regular, R.drawable.phosphor_storefront_fill),
     DockTabItem("Browser", R.drawable.phosphor_globe_regular, R.drawable.phosphor_globe_fill),
     DockTabItem("Terminal", R.drawable.phosphor_terminal_window_regular, R.drawable.phosphor_terminal_window_fill),
     DockTabItem("Settings", R.drawable.phosphor_gear_six_regular, R.drawable.phosphor_gear_six_fill)
+)
+
+val SpaceModeTabs = listOf(
+    DockTabItem("Space", R.drawable.phosphor_squares_four_regular, R.drawable.phosphor_squares_four_fill),
+    DockTabItem("Widget", R.drawable.lucide_picture_in_picture, R.drawable.lucide_picture_in_picture)
 )
 
 val WorkspaceTabs = listOf(
@@ -65,17 +71,18 @@ fun GlassDockBar(
     selectedIndex: Int = 0,
     onTabSelected: (Int) -> Unit = {},
     tabs: List<DockTabItem> = DockTabs,
-    compact: Boolean = false
+    compact: Boolean = false,
+    showLabels: Boolean = false
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 14.dp, top = if (compact) 6.dp else 14.dp, end = 14.dp, bottom = 6.dp),
+            .padding(start = 14.dp, top = if (compact) 4.dp else 14.dp, end = 14.dp, bottom = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
             modifier = Modifier
-                .widthIn(max = if (compact) 280.dp else 300.dp)
+                .widthIn(max = if (showLabels) 240.dp else if (compact) 280.dp else 340.dp)
                 .fillMaxWidth()
                 .shadow(
                     elevation = if (!dark) 0.dp else if (compact) 6.dp else 16.dp,
@@ -84,7 +91,7 @@ fun GlassDockBar(
                 )
                 .pockoGlass(dark, 32.dp)
                 .padding(4.dp)
-                .height(if (compact) 40.dp else 58.dp),
+                .height(if (compact) 38.dp else 58.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEachIndexed { index, tab ->
@@ -128,19 +135,27 @@ fun GlassDockBar(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
-                            modifier = Modifier.size(if (compact) 20.dp else 24.dp),
+                            modifier = Modifier.size(if (showLabels) 16.dp else if (compact) 20.dp else 24.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 painter = painterResource(if (selected) tab.selectedIcon else tab.icon),
                                 contentDescription = null,
                                 tint = contentTint,
-                                modifier = Modifier.size(if (compact) 20.dp else 24.dp)
+                                modifier = Modifier.size(if (showLabels) 16.dp else if (compact) 20.dp else 24.dp)
+                            )
+                        }
+                        if (showLabels) {
+                            Text(
+                                text = tab.label,
+                                color = contentTint,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
                             )
                         }
                     }
@@ -158,7 +173,10 @@ object GlassDock {
     @JvmStatic
     fun createWorkspace(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View = createDock(context, dark, selected, WorkspaceTabs, action)
 
-    private fun createDock(context: Context, dark: Boolean, selected: Int, tabs: List<DockTabItem>, action: IntConsumer): View =
+    @JvmStatic
+    fun createSpaceMode(context: Context, dark: Boolean, selected: Int, action: IntConsumer): View = createDock(context, dark, selected, SpaceModeTabs, action, showLabels = true)
+
+    private fun createDock(context: Context, dark: Boolean, selected: Int, tabs: List<DockTabItem>, action: IntConsumer, showLabels: Boolean = false): View =
         ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
@@ -168,7 +186,8 @@ object GlassDock {
                         selectedIndex = selected,
                         onTabSelected = { action.accept(it) },
                         tabs = tabs,
-                        compact = tabs == WorkspaceTabs
+                        compact = tabs == WorkspaceTabs || tabs == SpaceModeTabs,
+                        showLabels = showLabels
                     )
                 }
             }

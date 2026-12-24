@@ -36,6 +36,14 @@
         </activity>
         <receiver android:name=".BotBootReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter></receiver>
         <receiver android:name=".BotReplyReceiver" android:exported="false" />
+        <receiver android:name=".SpaceAppWidgetProvider" android:label="PockoBots Space" android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/space_widget_info" />
+        </receiver>
         <service android:name=".BotAlertService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Owner-enabled urgent bot alerts with ringing and a lock-screen answer page" /></service>
         <activity android:name=".BotAlertActivity" android:exported="false" android:excludeFromRecents="true" android:enableOnBackInvokedCallback="false" />
         <activity android:name=".BotsActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="false">

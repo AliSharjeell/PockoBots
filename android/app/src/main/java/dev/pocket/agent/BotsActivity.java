@@ -18,8 +18,8 @@ import java.util.concurrent.*;
 public class BotsActivity extends androidx.activity.ComponentActivity {
     static volatile boolean foreground;
     private final Handler main=new Handler(Looper.getMainLooper());private final ExecutorService io=Executors.newFixedThreadPool(3),inputs=Executors.newSingleThreadExecutor();
-    private AgentApi api;private JSONObject state=new JSONObject(),detail;private String selected="",screen="Chat",draft="",signature="";
-    private LinearLayout page,body,thread,replyBanner,homeResults;private FrameLayout root,dockOverlay;private EditText composer;private ChatScrollView chatScroll;private boolean visible,polling,follow=true;
+    private AgentApi api;private JSONObject state=new JSONObject(),detail,spaceDetail;private String selected="",selectedSpaceId="",screen="Chat",draft="",signature="";
+    private LinearLayout page,body,thread,replyBanner,homeResults;private FrameLayout root,dockOverlay;private EditText composer;private ChatScrollView chatScroll;private SpaceCanvasView spaceCanvas;private int spaceSplitMode=0;private boolean visible,polling,follow=true;
     private String replyQuote="",homeSearchQuery="",pendingRead="";
     private final ArrayList<String> messageRows=new ArrayList<>();private View jumpToLatest;private MarketplaceUi marketplaceUi;private WorkingAvatarView headerAvatar;private AgentIcon composerAction;private boolean chatBusy;private JSONObject currentJob;
     private int pendingMotion=0,navigationEpoch=0;private boolean animatePage;private BotWorkspace workspace;private ChatMarkdown markdown;private final Runnable poll=()->refresh(false);
@@ -28,6 +28,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private LinearLayout attachmentStrip,slashMenu;private androidx.activity.result.ActivityResultLauncher<String[]> filePicker;
     private androidx.activity.result.ActivityResultLauncher<Intent> assistantRole;
     private androidx.activity.result.ActivityResultLauncher<Intent> screenshot;
+    private androidx.activity.result.ActivityResultLauncher<Void> cameraPhoto;
     private androidx.activity.result.ActivityResultLauncher<String> micPermission;
     /** True when the message being sent came from the microphone, so its reply is spoken. */
     private boolean voiceTurn=false;
@@ -193,15 +194,27 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                 });
             }));
         });
-        super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}
+        cameraPhoto=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.TakePicturePreview(),bitmap->{
+            if(bitmap==null)return;
+            io.execute(()->{
+                PendingAttachment picture;
+                try{picture=FileAttachments.fromBitmap(bitmap,"photo");}finally{bitmap.recycle();}
+                main.post(()->{
+                    if(picture==null){Toast.makeText(this,"Couldn't attach photo",Toast.LENGTH_LONG).show();return;}
+                    pendingAttachments.add(picture);renderAttachmentChips();updateComposerAction();
+                    Toast.makeText(this,"Photo attached — tap Send to log it",Toast.LENGTH_SHORT).show();
+                });
+            });
+        });
+        super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";String launchSpace=getIntent().getStringExtra("spaceId");if(launchSpace!=null&&launchSpace.matches("[0-9a-f-]{36}")){selectedSpaceId=launchSpace;screen="Space";}if(saved!=null){selected=saved.getString("bot",selected);selectedSpaceId=saved.getString("spaceId",selectedSpaceId);screen=saved.getString("screen",screen);homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";selectedSpaceId="";screen="Marketplace";}
         // The assistant button opens the floating bot and not this screen, which is the last resort.
         if(saved==null&&Intent.ACTION_ASSIST.equals(getIntent().getAction())&&assistantOverlay()){finish();return;}
         askForAssistantRole();
         // One voice engine for the whole app, made once. It stays quiet until it is asked to speak.
         VoiceSpeaker.prepare(this);
         showLoadingScreen("Starting your local bots...");}
-    @Override protected void onSaveInstanceState(Bundle out){out.putString("bot",selected);out.putString("screen",screen);out.putString("homeSearch",homeSearchQuery);super.onSaveInstanceState(out);}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(Intent.ACTION_ASSIST.equals(intent.getAction())&&assistantOverlay()){finish();return;}if(oauthReturn(intent)){selected="";screen="Marketplace";if(api!=null)showScreen("Marketplace");return;}String id=intent.getStringExtra("botId");if(id!=null&&id.matches("[0-9a-f-]{36}")){if(api==null)selected=id;else open(id);}}
+    @Override protected void onSaveInstanceState(Bundle out){out.putString("bot",selected);out.putString("spaceId",selectedSpaceId);out.putString("screen",screen);out.putString("homeSearch",homeSearchQuery);super.onSaveInstanceState(out);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(Intent.ACTION_ASSIST.equals(intent.getAction())&&assistantOverlay()){finish();return;}if(oauthReturn(intent)){selected="";selectedSpaceId="";screen="Marketplace";if(api!=null)showScreen("Marketplace");return;}String sid=intent.getStringExtra("spaceId");if(sid!=null&&sid.matches("[0-9a-f-]{36}")){if(api==null){selectedSpaceId=sid;screen="Space";}else openSpace(sid);return;}String id=intent.getStringExtra("botId");if(id!=null&&id.matches("[0-9a-f-]{36}")){if(api==null)selected=id;else open(id);}}
     @Override protected void onResume(){super.onResume();visible=true;foreground=true;if(BotLocationService.enabled(this)){if(BotLocationService.permitted(this))try{BotLocationService.enable(this);}catch(RuntimeException ignored){}else BotLocationService.disable(this);}getSharedPreferences("bot-runtime",0).edit().putBoolean("enabled",true).apply();startForegroundService(new Intent(this,RuntimeService.class).putExtra("botsEnabled",true));connect();}
     private void connect(){if(!visible)return;if(!RuntimeService.ready){showLoadingScreen(RuntimeService.status);main.postDelayed(this::connect,1000);return;}try{api=new AgentApi((String)new JSONTokener(Io.text(new File(getFilesDir(),"state/token.json"))).nextValue());refresh(true);
         // The subscriptions screen asks for the providers of every vendor, which takes a moment.
@@ -212,7 +225,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     @Override protected void onPause(){saveDraft();visible=false;foreground=false;main.removeCallbacks(poll);workspace.stop();BotBrowserInstance.flushCookies();super.onPause();}
     @Override protected void onDestroy(){VoiceInput.release();VoiceSpeaker.stop();main.removeCallbacksAndMessages(null);workspace.stop();io.shutdownNow();inputs.shutdownNow();super.onDestroy();}
     private void saveDraft(){if(composer!=null)getSharedPreferences("bot-chats",0).edit().putString("draft-"+selected,composer.getText().toString()).apply();}
-    private void refresh(boolean rebuild){if(!visible||api==null)return;if(polling){main.postDelayed(()->refresh(rebuild),100);return;}polling=true;String id=selected;io.execute(()->{try{JSONObject next=api.get("/state"),nextDetail=id.isEmpty()?null:api.get("/bots/"+id);main.post(()->{polling=false;if(!visible||!id.equals(selected))return;state=next;detail=nextDetail;if(!next.optBoolean("botEngineEnabled"))request("PUT","/bots/engine",json("enabled",true),v->{});String changed=(id.isEmpty()?next.optJSONArray("bots"):nextDetail).toString()+next.optJSONArray("groups");if(rebuild||body==null){shell();signature="";}if(!signature.equals(changed)){signature=changed;if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}main.postDelayed(poll,1000);});}catch(Exception e){main.post(()->{polling=false;if(visible){main.postDelayed(poll,2000);if(rebuild)error(e);}});}});}
+    private void refresh(boolean rebuild){if(!visible||api==null)return;if(polling){main.postDelayed(()->refresh(rebuild),100);return;}polling=true;String id=selected;String sid=selectedSpaceId;io.execute(()->{try{JSONObject next=api.get("/state");JSONObject nextSpace=sid.isEmpty()?null:api.get("/spaces/"+sid);JSONObject nextDetail=nextSpace!=null?nextSpace:(id.isEmpty()?null:api.get("/bots/"+id));main.post(()->{polling=false;if(!visible||!sid.equals(selectedSpaceId))return;if(sid.isEmpty()&&!id.equals(selected))return;state=next;if(nextSpace!=null){spaceDetail=nextSpace;selected=nextSpace.optString("botId",selected);detail=nextSpace;SpaceAppWidgetProvider.syncSpace(this,nextSpace);}else{detail=nextDetail;JSONObject bObj=nextDetail==null?null:nextDetail.optJSONObject("bot");String linkedSpace=bObj==null?"":bObj.optString("spaceId","");if(!linkedSpace.isEmpty()&&!isSpaceScreen()){openSpace(linkedSpace);return;}}if(!next.optBoolean("botEngineEnabled"))request("PUT","/bots/engine",json("enabled",true),v->{});String changed=(nextSpace!=null?nextSpace.toString():(id.isEmpty()?next.optJSONArray("bots"):nextDetail).toString())+next.optJSONArray("groups")+next.optJSONArray("spaces");if(rebuild||body==null){shell();signature="";}if(!signature.equals(changed)){signature=changed;if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}else if(screen.equals("Spaces")){renderSpacesGallery();}else if(isSpaceScreen()){if(spaceCanvas!=null&&spaceDetail!=null)spaceCanvas.bind(spaceDetail);renderThread();}}main.postDelayed(poll,1000);});}catch(Exception e){main.post(()->{polling=false;if(visible){main.postDelayed(poll,2000);if(rebuild)error(e);}});}});}
     private void toggleFloatingBot(){
         // The toggle sits in the bot list too, where no chat is open. The bot the owner used last is
         // the one the pill shows, so the toggle works from the list and from a chat.
@@ -518,7 +531,97 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             LinearLayout.LayoutParams modelParams=new LinearLayout.LayoutParams(-1,-2);modelParams.setMargins(dp(4),dp(2),0,dp(2));choices.addView(modelItem,modelParams);modelItem.setOnClickListener(v->{popup.dismiss();requestQuiet("PUT","/settings",json("providerModel",modelId),saved->{state.put("settings",saved);refresh(false);Toast.makeText(this,"Model set to "+model.optString("name",modelId),Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't change the model",Toast.LENGTH_SHORT).show());});}
         title.setText(modelText+"  ⌄");choices.setPadding(dp(4),dp(2),0,dp(4));popup.update(dp(280),-2);
     }
-    private void open(String id){animatePage=false;int epoch=++navigationEpoch;main.postDelayed(()->{if(epoch==navigationEpoch&&detail==null&&!selected.isEmpty()&&root!=null){LoadingSkeleton placeholder=new LoadingSkeleton(this,"chat",6);placeholder.setBackgroundColor(AgentStyle.BACK);root.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));}},160);        workspace.resetDirectory();saveDraft();follow=true;replyQuote="";selected=id;if(!id.isEmpty())getSharedPreferences("bot-chats",0).edit().putString("last-bot",id).apply();screen="Chat";draft=getSharedPreferences("bot-chats",0).getString("draft-"+id,"");detail=null;signature="";composer=null;workspace.stop();main.removeCallbacks(poll);refresh(true);}
+    private boolean isSpaceScreen(){return screen.equals("Space")||screen.equals("SpaceWidget");}
+    private boolean isChatLikeScreen(){return screen.equals("Chat")||isSpaceScreen();}
+    private void takeCameraPhoto(){try{cameraPhoto.launch(null);}catch(Exception e){Toast.makeText(this,"Camera unavailable — picking from gallery instead",Toast.LENGTH_SHORT).show();pickFiles();}}
+    private void open(String id){animatePage=false;int epoch=++navigationEpoch;if(spaceCanvas!=null){spaceCanvas.destroyWebView();spaceCanvas=null;}selectedSpaceId="";spaceDetail=null;main.postDelayed(()->{if(epoch==navigationEpoch&&detail==null&&!selected.isEmpty()&&root!=null){LoadingSkeleton placeholder=new LoadingSkeleton(this,"chat",6);placeholder.setBackgroundColor(AgentStyle.BACK);root.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));}},160);        workspace.resetDirectory();saveDraft();follow=true;replyQuote="";selected=id;if(!id.isEmpty())getSharedPreferences("bot-chats",0).edit().putString("last-bot",id).apply();screen="Chat";draft=getSharedPreferences("bot-chats",0).getString("draft-"+id,"");detail=null;signature="";composer=null;workspace.stop();main.removeCallbacks(poll);refresh(true);}
+    private void openSpace(String spaceId){
+        animatePage=false;navigationEpoch++;
+        if(spaceCanvas!=null){spaceCanvas.destroyWebView();spaceCanvas=null;}
+        workspace.resetDirectory();saveDraft();follow=true;replyQuote="";
+        selectedSpaceId=spaceId;spaceDetail=null;detail=null;signature="";composer=null;
+        screen="Space";spaceSplitMode=0;
+        workspace.stop();main.removeCallbacks(poll);refresh(true);
+    }
+    private void createSpaceDialog(String starterId){
+        if(starterId!=null&&!starterId.isEmpty()&&!starterId.equals("blank")){
+            request("POST","/spaces",json("starter",starterId,"autoRunStarter",true),value->{
+                String id=((JSONObject)value).optString("id");
+                if(!id.isEmpty())openSpace(id);
+            });
+            return;
+        }
+        AgentSheet sheet=new AgentSheet(this,"Create a Space");
+        LinearLayout form=sheet.content;
+        form.addView(muted("A Space is a live mini-app + widget you build and control by chatting.",12));
+        EditText name=field(form,"Space name","",false);
+        name.setHint("e.g. Calorie Tracker, Namaz Times, Cut Countdown");
+        EditText prompt=field(form,"What should it do? (optional — or describe in chat)","",false);
+        prompt.setHint("e.g. Track my daily calories from meal photos & add a home widget");
+        sheet.action("Create Space",()->{
+            String n=name.getText().toString().trim();
+            String p=prompt.getText().toString().trim();
+            sheet.dialog.dismiss();
+            JSONObject body=json("name",n.isEmpty()?"New Space":n,"starter","blank");
+            if(!p.isEmpty()){try{body.put("prompt",p);}catch(Exception ignored){}}
+            request("POST","/spaces",body,value->{
+                String id=((JSONObject)value).optString("id");
+                if(!id.isEmpty())openSpace(id);
+            });
+        },true);
+        sheet.action("Cancel",sheet.dialog::dismiss,false);
+        sheet.show();
+    }
+    private void deleteSpaceConfirm(String spaceId){
+        new AlertDialog.Builder(this).setTitle("Delete Space?").setMessage("This removes the Space, its app, widget, and chat history.")
+            .setPositiveButton("Delete",(d,w)->request("DELETE","/spaces/"+spaceId,json(),v->{
+                if(spaceId.equals(selectedSpaceId)){selectedSpaceId="";spaceDetail=null;selected="";detail=null;showScreen("Spaces");}
+                else refresh(false);
+            })).setNegativeButton("Cancel",null).show();
+    }
+    private void renderSpacesGallery(){
+        if(body==null||!screen.equals("Spaces"))return;
+        body.removeAllViews();
+        body.addView(ModernSpaces.createGallery(
+            this,
+            state.optJSONArray("spaces"),
+            AgentStyle.dark,
+            ()->createSpaceDialog("blank"),
+            this::createSpaceDialog,
+            this::openSpace,
+            this::deleteSpaceConfirm
+        ),new LinearLayout.LayoutParams(-1,-1));
+    }
+    private void spaceOptions(View anchor){
+        if(spaceDetail==null)return;
+        String sid=selectedSpaceId;
+        LinearLayout menu=column();menu.setPadding(dp(10),dp(10),dp(10),dp(10));
+        View glass=GlassControls.wrap(menu,22f,false);menu.setLayoutParams(new FrameLayout.LayoutParams(-1,-2));GlassControls.bindPopup(glass,this);
+        PopupWindow popup=new PopupWindow(glass,dp(260),-2,true);popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));popup.setOutsideTouchable(true);popup.setElevation(dp(8));
+        TextView pin=text("Pin widget to Home Screen",14);pin.setPadding(dp(10),dp(13),dp(10),dp(13));menu.addView(pin);
+        pin.setOnClickListener(v->{popup.dismiss();SpaceAppWidgetProvider.requestPin(this,spaceDetail);});
+        TextView rename=text("Rename Space",14);rename.setPadding(dp(10),dp(13),dp(10),dp(13));menu.addView(rename);
+        rename.setOnClickListener(v->{
+            popup.dismiss();
+            AgentSheet sheet=new AgentSheet(this,"Rename Space");
+            EditText name=field(sheet.content,"Space name",spaceDetail.optString("name","Space"),false);
+            EditText icon=field(sheet.content,"Emoji icon",spaceDetail.optString("icon","✨"),false);
+            sheet.action("Save",()->{
+                sheet.dialog.dismiss();
+                request("PUT","/spaces/"+sid,json("name",name.getText().toString().trim(),"icon",icon.getText().toString().trim()),res->refresh(true));
+            },true);
+            sheet.action("Cancel",sheet.dialog::dismiss,false);
+            sheet.show();
+        });
+        TextView modelOpts=text("Model & effort options",14);modelOpts.setPadding(dp(10),dp(13),dp(10),dp(13));menu.addView(modelOpts);
+        modelOpts.setOnClickListener(v->{popup.dismiss();chatOptions(anchor);});
+        TextView clear=text("Clear Space chat",14);clear.setPadding(dp(10),dp(13),dp(10),dp(13));menu.addView(clear);
+        clear.setOnClickListener(v->{popup.dismiss();request("DELETE","/bots/"+selected+"/messages",json(),r->refresh(false));});
+        View div=new View(this);div.setBackgroundColor(AgentStyle.BORDER);menu.addView(div,new LinearLayout.LayoutParams(-1,dp(1)));
+        TextView del=text("Delete Space",14);del.setTextColor(0xffF43F5E);del.setPadding(dp(10),dp(13),dp(10),dp(13));menu.addView(del);
+        del.setOnClickListener(v->{popup.dismiss();deleteSpaceConfirm(sid);});
+        popup.showAsDropDown(anchor,0,dp(8),Gravity.END);
+    }
     void showSetup(){showScreen("Permissions");}
     void showSettingsPage(String name){showScreen(name);}
     void completeSetup(){getSharedPreferences("bot-setup",0).edit().putBoolean("seen-v2",true).apply();open("");}
@@ -526,19 +629,32 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private boolean settingsChild(){return Arrays.asList("BYOK","Subscriptions","Permissions","Connections","Servers","Webhooks","Connect","Memory").contains(screen);}
     private void toggleAppearance(){saveDraft();getSharedPreferences("appearance",0).edit().putString("theme",AgentStyle.dark?"light":"dark").apply();AgentStyle.applyTheme(this);setTheme(AgentStyle.dark?R.style.AppTheme:R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);pendingMotion=0;animatePage=true;shell();if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}
 
-    void showScreen(String next){pendingMotion=0;animatePage=!(next.equals("Chat")&&selected.isEmpty());if(page!=null){View current=root==null?page:root;getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(current.getWindowToken(),0);current.clearFocus();}saveDraft();screen=next;signature="";shell();if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}}
+    void showScreen(String next){pendingMotion=0;animatePage=!(next.equals("Chat")&&selected.isEmpty());if(page!=null){View current=root==null?page:root;getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(current.getWindowToken(),0);current.clearFocus();}saveDraft();if(!next.equals("Space")&&!next.equals("SpaceWidget")){if(spaceCanvas!=null){spaceCanvas.destroyWebView();spaceCanvas=null;}selectedSpaceId="";spaceDetail=null;}screen=next;signature="";shell();if(screen.equals("Chat")){if(selected.isEmpty())inbox();else renderThread();}else if(screen.equals("Spaces")){renderSpacesGallery();}else if(isSpaceScreen()){renderThread();}}
     private void shell(){
         navigationEpoch++;if(animatePage){UiMotion.change(findViewById(android.R.id.content),pendingMotion);animatePage=false;}
         workspace.stop();messageRows.clear();jumpToLatest=null;dockOverlay=null;headerAvatar=null;composerAction=null;chatBusy=false;currentJob=null;page=column();page.setBackgroundColor(AgentStyle.BACK);page.setPadding(dp(12),dp(8),dp(12),0);
-        page.setOnApplyWindowInsetsListener((v,insets)->{int navigation=Build.VERSION.SDK_INT>=30?insets.getInsets(WindowInsets.Type.navigationBars()).bottom:insets.getStableInsetBottom();int bottom=selected.isEmpty()?Math.max(0,insets.getSystemWindowInsetBottom()-navigation):dp(8)+insets.getSystemWindowInsetBottom();v.setPadding(dp(12)+insets.getSystemWindowInsetLeft(),dp(8)+insets.getSystemWindowInsetTop(),dp(12)+insets.getSystemWindowInsetRight(),bottom);positionDock(navigation);return insets.consumeSystemWindowInsets();});
+        page.setOnApplyWindowInsetsListener((v,insets)->{int navigation=Build.VERSION.SDK_INT>=30?insets.getInsets(WindowInsets.Type.navigationBars()).bottom:insets.getStableInsetBottom();int bottom=(selected.isEmpty()&&!isSpaceScreen())?Math.max(0,insets.getSystemWindowInsetBottom()-navigation):dp(8)+insets.getSystemWindowInsetBottom();v.setPadding(dp(12)+insets.getSystemWindowInsetLeft(),dp(8)+insets.getSystemWindowInsetTop(),dp(12)+insets.getSystemWindowInsetRight(),bottom);positionDock(navigation);return insets.consumeSystemWindowInsets();});
         
         FrameLayout header=new FrameLayout(this);
-        boolean botHeader=!selected.isEmpty()&&Arrays.asList("Chat","Browser","Terminal","Files").contains(screen)&&detail!=null&&detail.optJSONObject("bot")!=null;
-        if(!selected.isEmpty()||settingsChild()){
-            AgentIcon back=new AgentIcon(this,"back",settingsChild()?"Back to Settings":"Back to messages",()->{if(settingsChild())showScreen("Settings");else open("");});
+        boolean spaceHeader=isSpaceScreen();
+        boolean botHeader=!spaceHeader&&!selected.isEmpty()&&Arrays.asList("Chat","Browser","Terminal","Files").contains(screen)&&detail!=null&&detail.optJSONObject("bot")!=null;
+        if(spaceHeader||!selected.isEmpty()||settingsChild()){
+            AgentIcon back=new AgentIcon(this,"back",spaceHeader?"Back to Spaces":settingsChild()?"Back to Settings":"Back to messages",()->{if(spaceHeader){selected="";detail=null;showScreen("Spaces");}else if(settingsChild())showScreen("Settings");else open("");});
             header.addView(GlassControls.wrap(back,28f,false),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.START|Gravity.CENTER_VERTICAL));
         }
-        if(botHeader){
+        if(spaceHeader){
+            LinearLayout identity=row();identity.setPadding(dp(12),dp(7),dp(12),dp(7));
+            identity.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,24,true));
+            String sIcon=spaceDetail!=null?spaceDetail.optString("icon","✨"):"✨";
+            String sName=spaceDetail!=null?spaceDetail.optString("name","Space"):"Space";
+            TextView iconView=text(sIcon,17);iconView.setPadding(0,0,dp(6),0);identity.addView(iconView);
+            TextView name=text(sName,16);name.setTextColor(AgentStyle.TEXT);name.setTypeface(AgentStyle.font(this),Typeface.BOLD);name.setPadding(0,0,0,0);
+            name.setSingleLine(true);name.setMaxWidth(Math.max(dp(90),getResources().getDisplayMetrics().widthPixels-dp(180)));name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            identity.addView(name);
+            header.addView(GlassControls.wrap(identity,24f,false),new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+            AgentIcon menu=new AgentIcon(this,"chatmenu","Space options",()->{});menu.setOnClickListener(this::spaceOptions);
+            header.addView(GlassControls.wrap(menu,28f,false),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.END|Gravity.CENTER_VERTICAL));
+        }else if(botHeader){
             JSONObject bot=detail.optJSONObject("bot");
             LinearLayout identity=row();identity.setClipChildren(false);identity.setClipToPadding(false);identity.setPadding(dp(12),dp(7),dp(12),dp(7));
             identity.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,24,true));
@@ -557,7 +673,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             AgentIcon menu=new AgentIcon(this,"chatmenu","Bot options",()->{});menu.setOnClickListener(this::chatOptions);
             header.addView(GlassControls.wrap(menu,28f,false),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.END|Gravity.CENTER_VERTICAL));
         }else{
-            String title=screen.equals("Chat")?"PockoBots":screen.equals("Setup")?"Settings":screen.equals("Servers")?"Servers & sharing":screen.equals("Terminal")?"Terminal":screen.equals("Permissions")?"Permissions & background":screen.equals("BYOK")?"Bring your own key":screen.equals("Subscriptions")?"Bring your own subscription":screen.equals("Connections")?"Connections & sharing":screen.equals("Webhooks")?"External webhooks":screen;
+            String title=screen.equals("Chat")?"PockoBots":screen.equals("Spaces")?"Spaces":screen.equals("Setup")?"Settings":screen.equals("Servers")?"Servers & sharing":screen.equals("Terminal")?"Terminal":screen.equals("Permissions")?"Permissions & background":screen.equals("BYOK")?"Bring your own key":screen.equals("Subscriptions")?"Bring your own subscription":screen.equals("Connections")?"Connections & sharing":screen.equals("Webhooks")?"External webhooks":screen;
             TextView name=text(title,settingsChild()?22:28);
             name.setTypeface(Build.VERSION.SDK_INT>=28?Typeface.create(AgentStyle.font(this),800,false):Typeface.create(AgentStyle.font(this),Typeface.BOLD));
             FrameLayout.LayoutParams titlePosition=new FrameLayout.LayoutParams(-2,-2,Gravity.START|Gravity.CENTER_VERTICAL);
@@ -567,11 +683,21 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
                 AgentIcon create=new AgentIcon(this,"plus","New conversation",this::newConversation);
                 header.addView(GlassControls.wrap(create,28f,true),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.END|Gravity.CENTER_VERTICAL));
             }
+            if(screen.equals("Spaces")){
+                AgentIcon create=new AgentIcon(this,"plus","Create Space",()->createSpaceDialog("blank"));
+                header.addView(GlassControls.wrap(create,28f,true),new FrameLayout.LayoutParams(dp(42),dp(42),Gravity.END|Gravity.CENTER_VERTICAL));
+            }
         }
-        page.addView(header,new LinearLayout.LayoutParams(-1,dp(56)));
+        page.addView(header,new LinearLayout.LayoutParams(-1,dp(52)));
 
         View workspaceTabs=null;
-        if(!selected.isEmpty()&&Arrays.asList("Chat","Browser","Terminal","Files").contains(screen)){
+        if(spaceHeader){
+            workspaceTabs=GlassDock.createSpaceMode(this,AgentStyle.dark,screen.equals("SpaceWidget")?1:0,index->{
+                screen=index==1?"SpaceWidget":"Space";
+                if(spaceCanvas!=null)spaceCanvas.setWidgetMode(index==1);
+            });
+            page.addView(workspaceTabs,new LinearLayout.LayoutParams(-1,dp(50)));
+        }else if(!selected.isEmpty()&&Arrays.asList("Chat","Browser","Terminal","Files").contains(screen)){
             String[] tabs={"Chat","Browser","Terminal","Files"};
             workspaceTabs=GlassDock.createWorkspace(this,AgentStyle.dark,Arrays.asList(tabs).indexOf(screen),index->showScreen(tabs[index]));page.addView(workspaceTabs,new LinearLayout.LayoutParams(-1,dp(60)));
         }
@@ -579,8 +705,14 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         body=column();page.addView(body,new LinearLayout.LayoutParams(-1,0,1));composer=null;thread=null;root=new FrameLayout(this);
         FrameLayout hiddenStage=new FrameLayout(this);hiddenStage.setAlpha(0.01f);root.addView(hiddenStage,0,new FrameLayout.LayoutParams(1080,1920));BotBrowserManager.get().setHiddenStage(hiddenStage);
         root.addView(page);setContentView(root);
-        if(!screen.equals("Chat")){if(screen.equals("Marketplace"))marketplace();else workspace.show(body,screen,"");if(selected.isEmpty())dock();return;}
-        if(selected.isEmpty()){inbox();dock();return;}
+        if(screen.equals("Spaces")){renderSpacesGallery();dock();return;}
+        if(!isChatLikeScreen()){if(screen.equals("Marketplace"))marketplace();else workspace.show(body,screen,"");if(selected.isEmpty())dock();return;}
+        if(!spaceHeader&&selected.isEmpty()){inbox();dock();return;}
+
+        if(spaceHeader){
+            buildSpaceSplitUi();
+            return;
+        }
         
         chatScroll=new ChatScrollView(this,atEnd->{follow=atEnd;if(jumpToLatest!=null)jumpToLatest.setVisibility(atEnd?View.GONE:View.VISIBLE);if(atEnd)markChatRead();});thread=column();thread.setPadding(0,dp(4),0,dp(8));chatScroll.addView(thread);body.addView(chatScroll,new LinearLayout.LayoutParams(-1,0,1));
 
@@ -689,16 +821,109 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         input.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->updatePadding.run());
         viewport.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(follow&&b-t!=ob-ot)scroll.requestLayout();});androidx.core.view.ViewCompat.requestApplyInsets(viewport);
     }
+    private void buildSpaceSplitUi(){
+        final String sid=selectedSpaceId;
+        spaceCanvas=new SpaceCanvasView(
+            this,
+            AgentStyle.dark,
+            rawJson->{
+                if(sid.isEmpty())return;
+                try{
+                    JSONObject parsed=new JSONObject(rawJson);
+                    requestQuiet("PUT","/spaces/"+sid+"/data",json("data",parsed,"mode","replace"),res->{
+                        if(res instanceof JSONObject)SpaceAppWidgetProvider.syncSpace(this,(JSONObject)res);
+                    },()->{});
+                }catch(Exception ignored){}
+            },
+            prompt->{
+                if(composer!=null){composer.setText(prompt);send();}
+            },
+            this::takeCameraPhoto,
+            spaceObj->SpaceAppWidgetProvider.requestPin(this,spaceObj)
+        );
+        spaceCanvas.setWidgetMode(screen.equals("SpaceWidget"));
+        if(spaceDetail!=null)spaceCanvas.bind(spaceDetail);
+
+        float topWeight=spaceSplitMode==1?1.8f:spaceSplitMode==2?0.48f:1.05f;
+        float bottomWeight=spaceSplitMode==1?0.65f:spaceSplitMode==2?1.52f:0.95f;
+        LinearLayout.LayoutParams topLp=new LinearLayout.LayoutParams(-1,0,topWeight);
+        body.addView(spaceCanvas,topLp);
+
+        // Sleek interactive split ratio divider
+        LinearLayout dividerBar=row();dividerBar.setGravity(Gravity.CENTER);dividerBar.setPadding(0,dp(5),0,dp(5));
+        TextView handle=text(spaceSplitMode==0?"50 / 50  ·  tap to resize":spaceSplitMode==1?"App focus  ·  tap to resize":"Chat focus  ·  tap to resize",10);
+        handle.setTextColor(AgentStyle.MUTED);
+        handle.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,12,true));
+        handle.setPadding(dp(12),dp(3),dp(12),dp(3));
+        dividerBar.addView(handle);
+        dividerBar.setOnClickListener(v->{
+            spaceSplitMode=(spaceSplitMode+1)%3;
+            float nextTop=spaceSplitMode==1?1.8f:spaceSplitMode==2?0.48f:1.05f;
+            float nextBottom=spaceSplitMode==1?0.65f:spaceSplitMode==2?1.52f:0.95f;
+            ((LinearLayout.LayoutParams)spaceCanvas.getLayoutParams()).weight=nextTop;
+            View bottomPane=body.getChildAt(2);
+            if(bottomPane!=null)((LinearLayout.LayoutParams)bottomPane.getLayoutParams()).weight=nextBottom;
+            handle.setText(spaceSplitMode==0?"50 / 50  ·  tap to resize":spaceSplitMode==1?"App focus  ·  tap to resize":"Chat focus  ·  tap to resize");
+            body.requestLayout();
+        });
+        body.addView(dividerBar,new LinearLayout.LayoutParams(-1,-2));
+
+        // Bottom 50%: Space Chat + Camera/Photo/Voice/Text composer
+        LinearLayout bottomPane=column();
+        chatScroll=new ChatScrollView(this,atEnd->{follow=atEnd;if(atEnd)markChatRead();});
+        thread=column();thread.setPadding(0,dp(2),0,dp(8));
+        chatScroll.addView(thread);
+        bottomPane.addView(chatScroll,new LinearLayout.LayoutParams(-1,0,1));
+
+        LinearLayout bottomBarContainer=column();bottomBarContainer.setPadding(0,dp(2),0,dp(2));
+        replyBanner=row();replyBanner.setVisibility(View.GONE);replyBanner.setPadding(dp(12),dp(6),dp(12),dp(6));replyBanner.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,16,true));
+        bottomBarContainer.addView(replyBanner,new LinearLayout.LayoutParams(-1,-2));
+        slashMenu=column();slashMenu.setVisibility(View.GONE);slashMenu.setPadding(dp(8),dp(6),dp(8),dp(6));slashMenu.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,18,true));
+        bottomBarContainer.addView(slashMenu,new LinearLayout.LayoutParams(-1,-2));
+        attachmentStrip=row();attachmentStrip.setVisibility(View.GONE);attachmentStrip.setPadding(dp(6),dp(4),dp(6),dp(4));
+        bottomBarContainer.addView(attachmentStrip,new LinearLayout.LayoutParams(-1,-2));
+        renderAttachmentChips();
+
+        LinearLayout bottomRow=row();bottomRow.setGravity(Gravity.CENTER_VERTICAL);bottomRow.setPadding(0,dp(2),0,dp(2));
+        AgentIcon attach=new AgentIcon(this,"plus","Attach photo or file",this::pickFiles);
+        bottomRow.addView(GlassControls.wrap(attach,22f,false),new LinearLayout.LayoutParams(dp(40),dp(40)));
+        AgentIcon cam=new AgentIcon(this,"camera","Take photo for Space",this::takeCameraPhoto);
+        LinearLayout.LayoutParams camLp=new LinearLayout.LayoutParams(dp(40),dp(40));camLp.leftMargin=dp(6);
+        bottomRow.addView(GlassControls.wrap(cam,22f,false),camLp);
+        AgentIcon mic=new AgentIcon(this,"mic","Speak to Space",this::askVoiceInput);
+        LinearLayout.LayoutParams micLp=new LinearLayout.LayoutParams(dp(40),dp(40));micLp.leftMargin=dp(6);
+        bottomRow.addView(GlassControls.wrap(mic,22f,false),micLp);
+
+        View sp1=new View(this);bottomRow.addView(sp1,new LinearLayout.LayoutParams(dp(6),dp(1)));
+        LinearLayout inputCapsule=row();inputCapsule.setGravity(Gravity.CENTER_VERTICAL);inputCapsule.setPadding(dp(12),dp(3),dp(10),dp(3));
+        inputCapsule.setBackground(AgentStyle.surface(this,AgentStyle.PANEL,22,true));
+        composer=new EditText(this);AgentStyle.input(composer);composer.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        composer.setTextColor(AgentStyle.TEXT);composer.setHintTextColor(AgentStyle.MUTED);
+        composer.setHint("Edit app, log photo, or control Space…");composer.setMaxLines(4);
+        composer.setText(getSharedPreferences("bot-chats",0).getString("draft-"+selected,draft));
+        inputCapsule.addView(composer,new LinearLayout.LayoutParams(0,-2,1));
+        bottomRow.addView(GlassControls.wrap(inputCapsule,22f,false),new LinearLayout.LayoutParams(0,-2,1));
+
+        View sp2=new View(this);bottomRow.addView(sp2,new LinearLayout.LayoutParams(dp(6),dp(1)));
+        AgentIcon sendBtn=new AgentIcon(this,"send","Send to Space",this::handleComposerAction);composerAction=sendBtn;
+        composer.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){updateComposerAction();renderSlashMenu();}public void afterTextChanged(android.text.Editable text){}});
+        bottomRow.addView(GlassControls.wrap(sendBtn,22f,true),new LinearLayout.LayoutParams(dp(40),dp(40)));
+        bottomBarContainer.addView(bottomRow,new LinearLayout.LayoutParams(-1,-2));
+        bottomPane.addView(bottomBarContainer,new LinearLayout.LayoutParams(-1,-2));
+        body.addView(bottomPane,new LinearLayout.LayoutParams(-1,0,bottomWeight));
+        renderThread();
+    }
     private void dock(){
-        int tab=screen.equals("Marketplace")?1:screen.equals("Browser")&&selected.isEmpty()?2:screen.equals("Terminal")&&selected.isEmpty()?3:(screen.equals("Settings")||settingsChild())?4:0;
+        int tab=screen.equals("Spaces")?1:screen.equals("Marketplace")?2:screen.equals("Browser")&&selected.isEmpty()?3:screen.equals("Terminal")&&selected.isEmpty()?4:(screen.equals("Settings")||settingsChild())?5:0;
         dockOverlay=new FrameLayout(this);View fade=new View(this);fade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         fade.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,new int[]{AgentStyle.BACK&0x00ffffff,(AgentStyle.BACK&0x00ffffff)|0x33000000,(AgentStyle.BACK&0x00ffffff)|0x66000000}));dockOverlay.addView(fade,new FrameLayout.LayoutParams(-1,-1));
         dockOverlay.addView(GlassDock.create(this,AgentStyle.dark,tab,index->{
             if(index==0)open("");
-            if(index==1)showScreen("Marketplace");
-            if(index==2){saveDraft();composer=null;selected="";detail=null;showScreen("Browser");}
-            if(index==3){saveDraft();composer=null;selected="";detail=null;showScreen("Terminal");}
-            if(index==4)showScreen("Settings");
+            if(index==1){saveDraft();composer=null;selected="";detail=null;showScreen("Spaces");}
+            if(index==2)showScreen("Marketplace");
+            if(index==3){saveDraft();composer=null;selected="";detail=null;showScreen("Browser");}
+            if(index==4){saveDraft();composer=null;selected="";detail=null;showScreen("Terminal");}
+            if(index==5)showScreen("Settings");
         }),new FrameLayout.LayoutParams(-1,dp(78),Gravity.BOTTOM));
         FrameLayout.LayoutParams position=new FrameLayout.LayoutParams(-1,dp(112),Gravity.BOTTOM);root.addView(dockOverlay,position);WindowInsets insets=root.getRootWindowInsets();if(insets!=null)positionDock(Build.VERSION.SDK_INT>=30?insets.getInsets(WindowInsets.Type.navigationBars()).bottom:insets.getStableInsetBottom());
     }
@@ -708,7 +933,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         View bar=dockOverlay.getChildAt(1);if(bar!=null){FrameLayout.LayoutParams position=(FrameLayout.LayoutParams)bar.getLayoutParams();position.bottomMargin=navigation;bar.setLayoutParams(position);}
     }
     private void newConversation(){
-        ModernSheet.newConversation(this,()->editBot(null),this::createGroup);
+        ModernSheet.newConversation(this,()->editBot(null),this::createGroup,()->createSpaceDialog("blank"));
     }
     void settingsConnections(LinearLayout content){
         content.addView(text("Connections & sharing",20));
@@ -801,7 +1026,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         }
 
         // Newest conversation first, independent of whether its latest sender was the owner or bot.
-        ArrayList<JSONObject> orderedBots=new ArrayList<>();for(int i=0;i<bots.length();i++)orderedBots.add(bots.optJSONObject(i));orderedBots.sort(Comparator.comparingLong((JSONObject bot)->{JSONObject recent=bot.optJSONObject("lastMessage");return recent==null?bot.optLong("created"):recent.optLong("time",bot.optLong("created"));}).reversed());
+        // Space bots live in the Spaces tab so Home stays focused on regular bots & groups.
+        ArrayList<JSONObject> orderedBots=new ArrayList<>();for(int i=0;i<bots.length();i++){JSONObject b=bots.optJSONObject(i);if(b!=null&&b.optString("spaceId","").isEmpty())orderedBots.add(b);}orderedBots.sort(Comparator.comparingLong((JSONObject bot)->{JSONObject recent=bot.optJSONObject("lastMessage");return recent==null?bot.optLong("created"):recent.optLong("time",bot.optLong("created"));}).reversed());
         for(JSONObject bot:orderedBots){
             JSONObject recent=bot.optJSONObject("lastMessage");
             String terms=bot.optString("name")+" "+bot.optString("role")+" "+(recent==null?"":recent.optString("text"));if(!terms.toLowerCase(Locale.ROOT).contains(query))continue;shown++;
@@ -1022,7 +1248,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         // A stopped turn is offered again at the top of the chat.
         main.postDelayed(this::showCheckpoints,400);
         askBatteryOnce();
-        if(thread==null||detail==null||!screen.equals("Chat"))return;
+        if(thread==null||detail==null||!isChatLikeScreen())return;
         chatScroll.beginUpdate();
         JSONObject bot=detail.optJSONObject("bot");JSONArray messages=detail.optJSONArray("messages");
         ArrayList<String> nextRows=new ArrayList<>();for(int i=0;i<messages.length();i++)nextRows.add(messages.optJSONObject(i).toString()+"|"+(i>0?messages.optJSONObject(i-1).optString("role"):"")+"|"+(i+1<messages.length()?messages.optJSONObject(i+1).optString("role"):"")+"|"+bot.optString("avatar")+"|"+bot.optString("accent"));
@@ -1216,7 +1442,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         if(chatBusy&&composer!=null&&composer.getText().toString().trim().isEmpty()&&pendingAttachments.isEmpty()){if(currentJob!=null)request("POST","/bots/"+selected+"/jobs/"+currentJob.optString("id")+"/cancel",json(),value->refresh(false));}else send();
     }
     private void markChatRead(){
-        if(!visible||!screen.equals("Chat")||selected.isEmpty()||detail==null||!follow||!pendingRead.isEmpty())return;
+        if(!visible||!isChatLikeScreen()||selected.isEmpty()||detail==null||!follow||!pendingRead.isEmpty())return;
         JSONArray messages=detail.optJSONArray("messages");JSONObject bot=detail.optJSONObject("bot");if(messages==null||messages.length()==0||bot==null)return;
         String id=messages.optJSONObject(messages.length()-1).optString("id");if(id.isEmpty()||id.equals(bot.optString("lastReadMessageId")))return;
         pendingRead=id;requestQuiet("POST","/bots/"+selected+"/read",json("messageId",id),value->pendingRead="",()->pendingRead="");
@@ -1631,7 +1857,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))button(content,"Continue to Home",this::completeSetup,true);
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==61&&BotLocationService.permitted(this))BotLocationService.enable(this);if(screen.equals("Permissions"))showScreen("Permissions");}
-    @Override public void onBackPressed(){if(settingsChild()){showScreen("Settings");return;}if(!screen.equals("Chat")){showScreen("Chat");return;}if(!selected.isEmpty())open("");else super.onBackPressed();}
+    @Override public void onBackPressed(){if(isSpaceScreen()){selected="";detail=null;showScreen("Spaces");return;}if(settingsChild()){showScreen("Settings");return;}if(!screen.equals("Chat")){showScreen("Chat");return;}if(!selected.isEmpty())open("");else super.onBackPressed();}
     void checkForUpdates(boolean manual){
         if(manual)Toast.makeText(this,"Checking GitHub Releases…",Toast.LENGTH_SHORT).show();
         io.execute(()->{

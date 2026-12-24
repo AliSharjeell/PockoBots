@@ -29,6 +29,7 @@ import {BackupModel} from './backup-model.js';
 import { fetchProviderModels, testConnection } from "./models.js";
 import { GmailWatch } from "./gmail-watch.js";
 import { Skills } from "./skills.js";
+import { Spaces, SPACE_STARTERS } from "./spaces.js";
 import { BOT_TEMPLATES as botTemplates } from "./templates.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -110,6 +111,9 @@ export async function createApp(options: {
   const redactAll = (value: unknown) => gmail.redact(redact(value));
   const webhooks = new Webhooks(store, bots); await webhooks.init();
   const skills = new Skills(store); await skills.init();
+  const spaces = new Spaces(store, bots, publish, text => backup.redact(connectors.redact(settings.apiKey ? text.split(settings.apiKey).join("[redacted]") : text)));
+  await spaces.init();
+  bots.setSpaceHook(spaces);
   const groups = new Groups(store,bots,publish,text=>backup.redact(connectors.redact(settings.apiKey ? text.split(settings.apiKey).join("[redacted]") : text))); await groups.init();
   const app = express();
   app.disable("x-powered-by");
@@ -209,7 +213,7 @@ export async function createApp(options: {
       jobs: [...processes.jobs.values()],
       projects: projects.list(),
       mobileTasks: mobile.list(),
-      groups: groups.list(), bots: bots.list(), botEngineEnabled: bots.enabled, connectors: connectors.list(), skills: skills.list(), sharedMemory: bots.sharedMemoryText(), setup: bots.setupStatus(),
+      groups: groups.list(), bots: bots.list(), spaces: spaces.list(), botEngineEnabled: bots.enabled, connectors: connectors.list(), skills: skills.list(), sharedMemory: bots.sharedMemoryText(), setup: bots.setupStatus(),
       webhooks: webhooks.getConfig(port),
     });
   });
@@ -536,6 +540,24 @@ export async function createApp(options: {
         ),
       );
   });
+  app.get("/api/spaces/starters", (_req, res) => res.json(SPACE_STARTERS));
+  app.get("/api/spaces", (_req, res) => res.json(spaces.list()));
+  app.post("/api/spaces", async (req, res) => res.status(201).json(await spaces.create(req.body)));
+  app.get("/api/spaces/:id", (req, res) => {
+    const space = spaces.get(req.params.id);
+    const botState = bots.state(space.botId);
+    res.json({ ...space, bot: botState.bot, context: botState.context, messages: botState.messages, jobs: botState.jobs });
+  });
+  app.put("/api/spaces/:id", async (req, res) => res.json(await spaces.update(req.params.id, req.body)));
+  app.put("/api/spaces/:id/data", async (req, res) => {
+    const mode = req.body?.mode === "merge" ? "merge" : "replace";
+    const data = req.body?.data && typeof req.body.data === "object" ? req.body.data : req.body;
+    res.json(await spaces.setData(req.params.id, data, mode, req.body?.widgetCard));
+  });
+  app.delete("/api/spaces/:id", async (req, res) => {
+    await spaces.remove(req.params.id);
+    res.json({ ok: true });
+  });
   app.post("/api/processes/:id/stop", (req, res) => {
     processes.stop(req.params.id);
     res.json({ ok: true });
@@ -567,7 +589,7 @@ export async function createApp(options: {
     sessions,
     processes,
     mobile,
-    bots, groups, connectors, webhooks,
+    bots, groups, spaces, connectors, webhooks,
     close: async () => {
       gmail.stop(); await groups.close(); await bots.close(); await connectors.close();
       sessions.stopAll();

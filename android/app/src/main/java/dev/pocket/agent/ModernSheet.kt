@@ -180,11 +180,12 @@ fun ModernSheetContent(
 
 object ModernSheet {
     @JvmStatic
-    fun newConversation(activity: BotsActivity, createBot: Runnable, createGroup: Runnable) {
+    fun newConversation(activity: BotsActivity, createBot: Runnable, createGroup: Runnable, createSpace: Runnable) {
         val tint = Color(0xFF007AFF)
-        show(activity, "New conversation", "", listOf(
-            SheetMenuItem("New bot", "", Icons.Rounded.SmartToy, tint, textOnly = true) { createBot.run() },
-            SheetMenuItem("New group", "", Icons.Rounded.Groups, tint, textOnly = true) { createGroup.run() }
+        show(activity, "Create", "", listOf(
+            SheetMenuItem("New bot", "Autonomous assistant with chat, browser & tools", Icons.Rounded.SmartToy, tint) { createBot.run() },
+            SheetMenuItem("New space", "Build a live mini-app & home widget by chatting", Icons.Rounded.GridView, Color(0xFF10B981)) { createSpace.run() },
+            SheetMenuItem("New group", "Coordinate multiple bots in one thread", Icons.Rounded.Groups, Color(0xFFF59E0B)) { createGroup.run() }
         ), AgentStyle.dark)
     }
     @JvmStatic
