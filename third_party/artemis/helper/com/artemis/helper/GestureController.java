@@ -68,15 +68,18 @@ public final class GestureController {
     }
 
     public static boolean setText(AccessibilityService service, String text) {
-        return setText(service, text, false);
+        return setText(service, text, false, false);
+    }
+
+    public static boolean setText(AccessibilityService service, String text, boolean append) {
+        return setText(service, text, append, false);
     }
 
     /**
      * Sets (or, with {@code append}, extends) the text of the focused / first editable field.
-     * ACTION_SET_TEXT replaces the whole content; appending mirrors what typing through an
-     * IME does, which is the contract the host's send_text has always had.
+     * When {@code submit} is true on API 30+, triggers ACTION_IME_ENTER to submit search/forms.
      */
-    public static boolean setText(AccessibilityService service, String text, boolean append) {
+    public static boolean setText(AccessibilityService service, String text, boolean append, boolean submit) {
         AccessibilityNodeInfo inputNode = HierarchyDumper.findInputNode(service);
         if (inputNode == null) {
             Log.w(TAG, "No editable/focused input node found for setText");
@@ -102,9 +105,29 @@ public final class GestureController {
             }
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
-            return inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            boolean ok = inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            if (ok && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    inputNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+                } catch (Throwable ignored) {}
+            }
+            return ok;
         } catch (Throwable t) {
             Log.w(TAG, "performAction ACTION_SET_TEXT failed", t);
+            return false;
+        } finally {
+            HierarchyDumper.safeRecycle(inputNode);
+        }
+    }
+
+    public static boolean pressEnter(AccessibilityService service) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false;
+        AccessibilityNodeInfo inputNode = HierarchyDumper.findInputNode(service);
+        if (inputNode == null) return false;
+        try {
+            return inputNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+        } catch (Throwable t) {
+            Log.w(TAG, "performAction ACTION_IME_ENTER failed", t);
             return false;
         } finally {
             HierarchyDumper.safeRecycle(inputNode);

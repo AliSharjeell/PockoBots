@@ -411,7 +411,11 @@ public class CommandServer extends Thread {
                 case "type":
                     String text = params.optString("text", "");
                     boolean append = params.optBoolean("append", false);
-                    resp.put("success", GestureController.setText(service, text, append));
+                    boolean submit = params.optBoolean("submit", false) || params.optBoolean("enter", false);
+                    resp.put("success", GestureController.setText(service, text, append, submit));
+                    break;
+                case "enter":
+                    resp.put("success", GestureController.pressEnter(service));
                     break;
                 case "clear":
                     resp.put("success", GestureController.clearText(service));
@@ -421,7 +425,9 @@ public class CommandServer extends Thread {
                     break;
                 case "global":
                     String action = params.optString("action", "");
-                    resp.put("success", GestureController.performGlobalAction(service, action));
+                    resp.put("success", "enter".equalsIgnoreCase(action)
+                        ? GestureController.pressEnter(service)
+                        : GestureController.performGlobalAction(service, action));
                     break;
                 default:
                     resp.put("success", false);

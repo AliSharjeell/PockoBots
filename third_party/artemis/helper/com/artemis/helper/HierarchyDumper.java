@@ -66,6 +66,8 @@ public final class HierarchyDumper {
         public boolean wantXml = true;
         public boolean wantElements = false;
         public boolean wantTree = false;
+        public int maxHeight = 720;
+        public int quality = 70;
 
         public static DumpOptions forDump() {
             DumpOptions o = new DumpOptions();
@@ -78,7 +80,7 @@ public final class HierarchyDumper {
             return new DumpOptions();
         }
 
-        /** Applies {@code fields=xml,elements,tree} and {@code include_invisible=1}. */
+        /** Applies {@code fields=xml,elements,tree}, {@code include_invisible=1}, {@code max_height}, and {@code quality}. */
         public DumpOptions apply(Map<String, String> query) {
             if (query == null) return this;
             String fields = query.get("fields");
@@ -94,6 +96,20 @@ public final class HierarchyDumper {
             String inv = query.get("include_invisible");
             if (inv != null) {
                 includeInvisible = inv.equals("1") || inv.equalsIgnoreCase("true");
+            }
+            String mh = query.get("max_height");
+            if (mh != null && !mh.trim().isEmpty()) {
+                try {
+                    int parsed = Integer.parseInt(mh.trim());
+                    if (parsed == 0) maxHeight = 0;
+                    else maxHeight = Math.max(240, Math.min(2400, parsed));
+                } catch (Exception ignored) {}
+            }
+            String q = query.get("quality");
+            if (q != null && !q.trim().isEmpty()) {
+                try {
+                    quality = Math.max(40, Math.min(90, Integer.parseInt(q.trim())));
+                } catch (Exception ignored) {}
             }
             return this;
         }
@@ -297,19 +313,32 @@ public final class HierarchyDumper {
 
         Bitmap bitmap = bitmapRef.get();
         if (bitmap != null) {
+            Bitmap scaled = null;
             try {
-                ByteArrayOutputStream baos = new ByteArrayOutputStream(bitmap.getWidth() * bitmap.getHeight() / 4);
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 80, baos);
+                int origW = bitmap.getWidth();
+                int origH = bitmap.getHeight();
+                Bitmap toEncode = bitmap;
+                if (options.maxHeight > 0 && origH > options.maxHeight) {
+                    int targetW = Math.max(1, Math.round((float) origW * options.maxHeight / origH));
+                    scaled = Bitmap.createScaledBitmap(bitmap, targetW, options.maxHeight, true);
+                    toEncode = scaled;
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.max(4096, toEncode.getWidth() * toEncode.getHeight() / 6));
+                toEncode.compress(Bitmap.CompressFormat.JPEG, options.quality, baos);
                 byte[] jpegBytes = baos.toByteArray();
                 String base64Str = Base64.encodeToString(jpegBytes, Base64.NO_WRAP);
                 dumpData.put("screenshot_base64", base64Str);
                 dumpData.put("has_screenshot", true);
-                dumpData.put("width", bitmap.getWidth());
-                dumpData.put("height", bitmap.getHeight());
+                dumpData.put("screenshot_width", toEncode.getWidth());
+                dumpData.put("screenshot_height", toEncode.getHeight());
+                // Keep width/height as the physical display dimensions so normalized coordinates stay exact.
+                dumpData.put("width", origW);
+                dumpData.put("height", origH);
             } catch (Throwable t) {
                 Log.w(TAG, "Failed to compress screenshot to JPEG Base64", t);
                 try { dumpData.put("has_screenshot", false); } catch (Throwable ignored) {}
             } finally {
+                if (scaled != null && scaled != bitmap) scaled.recycle();
                 bitmap.recycle();
             }
         } else {

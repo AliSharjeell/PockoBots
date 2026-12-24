@@ -87,6 +87,8 @@ public class BotBrowserInstance {
         public volatile String lastError = "";
         public final AtomicLong navigationCount = new AtomicLong(0);
         volatile CompletableFuture<String> pendingDomFuture = null;
+        final java.util.concurrent.ConcurrentHashMap<String, CompletableFuture<String>> pendingBridgeCalls =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
         Tab(WebView webView) {
             this.webView = webView;
@@ -484,6 +486,15 @@ public class BotBrowserInstance {
             }
         }
 
+        @JavascriptInterface
+        public void onBridgeResult(String reqId, String json) {
+            if (reqId == null) return;
+            CompletableFuture<String> future = tab.pendingBridgeCalls.remove(reqId);
+            if (future != null && !future.isDone()) {
+                future.complete(json);
+            }
+        }
+
         /** A login the owner typed on a page. It is kept in the app's private storage. */
         @JavascriptInterface
         public void onCredentials(String host, String username, String password) {
@@ -510,120 +521,257 @@ public class BotBrowserInstance {
         }
     }
 
-    // --- OBSERVE: Extract interactive DOM tree with numeric IDs ---
+    private CompletableFuture<String> evalBridgeAsync(Tab tab, String scriptBody, long timeoutMs, String fallbackJson) {
+        final String reqId = "r" + System.nanoTime();
+        CompletableFuture<String> future = new CompletableFuture<>();
+        tab.pendingBridgeCalls.put(reqId, future);
+        String wrapped = "(function(){var __reqId=" + org.json.JSONObject.quote(reqId) + ";" +
+            "var __done=function(val){try{window.PocketBotBridge.onBridgeResult(__reqId,typeof val==='string'?val:JSON.stringify(val));}catch(e){}};" +
+            "(async function(){" + scriptBody + "})().then(__done,function(err){__done({ok:false,error:String((err&&err.message)||err)});});" +
+            "})();";
+        mainHandler.post(() -> tab.webView.evaluateJavascript(wrapped, null));
+        mainHandler.postDelayed(() -> {
+            CompletableFuture<String> pending = tab.pendingBridgeCalls.remove(reqId);
+            if (pending != null && !pending.isDone()) {
+                pending.complete(fallbackJson);
+            }
+        }, timeoutMs);
+        return future;
+    }
+
+    // --- OBSERVE: OpenBUA-style compact interactive DOM + visible text + scroll state ---
     public CompletableFuture<String> extractInteractiveDom() {
+        return extractInteractiveDom(null, 0, 40, true);
+    }
+
+    public CompletableFuture<String> extractInteractiveDom(String query, int offset, int limit, boolean includeText) {
         final Tab active = getActiveTab();
         if (active == null) {
             CompletableFuture<String> empty = new CompletableFuture<>();
             empty.complete("{\"url\":\"\",\"title\":\"\",\"elements\":[]}");
             return empty;
         }
-        CompletableFuture<String> future = new CompletableFuture<>();
-        active.pendingDomFuture = future;
+        int safeOffset = Math.max(0, offset);
+        int safeLimit = Math.max(1, Math.min(100, limit <= 0 ? 40 : limit));
+        String safeQuery = org.json.JSONObject.quote(query == null ? "" : query.trim());
 
         String domIndexerJs =
-            "(function() {" +
-            "  try {" +
-            "    const selectors = 'a, button, input, select, textarea, [contenteditable], [role=\"button\"], [role=\"link\"], [role=\"checkbox\"], [role=\"menuitem\"], [onclick], [tabindex=\"0\"]';" +
-            "    const elements = Array.from(document.querySelectorAll(selectors));" +
-            "    const items = [];" +
-            "    let index = 1;" +
-            "    const winWidth = window.innerWidth || document.documentElement.clientWidth || 1080;" +
-            "    const winHeight = window.innerHeight || document.documentElement.clientHeight || 1920;" +
-            "    elements.forEach(el => {" +
-            "      const rect = el.getBoundingClientRect();" +
-            "      const style = window.getComputedStyle(el);" +
-            "      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return;" +
-            "      if (rect.width > 2 && rect.height > 2 && rect.bottom > 0 && rect.top < winHeight + 1000) {" +
-            "        el.setAttribute('data-bot-idx', index);" +
-            "        const text = (el.innerText || el.value || el.placeholder || el.getAttribute('aria-label') || el.getAttribute('title') || el.alt || '').trim().slice(0, 120);" +
-            "        items.push({" +
-            "          id: index," +
-            "          tag: el.tagName.toLowerCase()," +
-            "          type: el.type || ''," +
-            "          text: text," +
-            "          href: el.href || ''," +
-            "          x: Math.round(rect.left + rect.width / 2)," +
-            "          y: Math.round(rect.top + rect.height / 2)," +
-            "          width: Math.round(rect.width)," +
-            "          height: Math.round(rect.height)" +
-            "        });" +
-            "        index++;" +
+            "const query = (" + safeQuery + ").toLowerCase();" +
+            "const offset = " + safeOffset + ";" +
+            "const limit = " + safeLimit + ";" +
+            "const includeText = " + (includeText ? "true" : "false") + ";" +
+            "const INTERACTIVE = 'a[href],button,input:not([type=\"hidden\"]),select,textarea,[contenteditable=\"true\"],[contenteditable=\"\"],[role=\"button\"],[role=\"link\"],[role=\"textbox\"],[role=\"searchbox\"],[role=\"combobox\"],[role=\"listbox\"],[role=\"option\"],[role=\"checkbox\"],[role=\"radio\"],[role=\"switch\"],[role=\"tab\"],[role=\"menuitem\"],summary,[onclick],[tabindex=\"0\"]';" +
+            "const POPUP_SEL = '[role=\"dialog\"],[role=\"alertdialog\"],[role=\"menu\"],[role=\"listbox\"],dialog[open]';" +
+            "const REGION_SEL = 'dialog[open],[role=\"dialog\"],[role=\"alertdialog\"],[role=\"menu\"],nav,[role=\"navigation\"],header,[role=\"banner\"],footer,[role=\"contentinfo\"],aside,[role=\"complementary\"],main,[role=\"main\"],form';" +
+            "const clean = (s, n) => String(s || '').replace(/[\\s\\u00a0]+/g, ' ').trim().slice(0, n || 100);" +
+            "const isVisible = (el) => {" +
+            "  if (!el || el.nodeType !== 1) return false;" +
+            "  const style = window.getComputedStyle(el);" +
+            "  if (!style || style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') === 0) return false;" +
+            "  const rect = el.getBoundingClientRect();" +
+            "  return rect.width > 2 && rect.height > 2;" +
+            "};" +
+            "const collectRoots = () => {" +
+            "  const out = [];" +
+            "  const seen = new Set();" +
+            "  const walk = (root) => {" +
+            "    if (!root || seen.has(root)) return;" +
+            "    seen.add(root);" +
+            "    try {" +
+            "      const list = root.querySelectorAll(INTERACTIVE);" +
+            "      for (let i = 0; i < list.length; i++) out.push(list[i]);" +
+            "      const all = root.querySelectorAll('*');" +
+            "      for (let i = 0; i < all.length && seen.size < 24; i++) {" +
+            "        if (all[i].shadowRoot) walk(all[i].shadowRoot);" +
             "      }" +
-            "    });" +
-            "    const result = JSON.stringify({" +
-            "      url: location.href," +
-            "      title: document.title || ''," +
-            "      totalElements: items.length," +
-            "      elements: items.slice(0, 300)" +
-            "    });" +
-            "    window.PocketBotBridge.onDomReady(result);" +
-            "  } catch (err) {" +
-            "    window.PocketBotBridge.onDomReady(JSON.stringify({ url: location.href, error: String(err), elements: [] }));" +
+            "    } catch (e) {}" +
+            "  };" +
+            "  walk(document);" +
+            "  return out;" +
+            "};" +
+            "const labelOf = (el) => {" +
+            "  const aria = el.getAttribute && el.getAttribute('aria-label');" +
+            "  if (aria && aria.trim()) return clean(aria, 100);" +
+            "  if (el.id) { try { const lbl = document.querySelector('label[for=\"' + CSS.escape(el.id) + '\"]'); if (lbl && lbl.innerText) return clean(lbl.innerText, 100); } catch(e) {} }" +
+            "  if (el.labels && el.labels.length) { const t = Array.from(el.labels).map(l => l.innerText || l.textContent || '').join(' '); if (t.trim()) return clean(t, 100); }" +
+            "  const tag = (el.tagName || '').toLowerCase();" +
+            "  if (tag === 'input' || tag === 'textarea' || tag === 'select') {" +
+            "    return clean(el.placeholder || el.getAttribute('title') || el.name || el.type || tag, 100);" +
             "  }" +
-            "})();";
+            "  return clean(el.innerText || el.textContent || el.getAttribute('title') || el.alt || el.placeholder || '', 100);" +
+            "};" +
+            "let maxExisting = Number(window.__pockoIdxCounter || 0);" +
+            "const existingNodes = document.querySelectorAll('[data-bot-idx]');" +
+            "for (let i = 0; i < existingNodes.length; i++) { const n = Number(existingNodes[i].getAttribute('data-bot-idx') || 0); if (n > maxExisting) maxExisting = n; }" +
+            "const assignId = (el) => {" +
+            "  const prev = Number(el.getAttribute('data-bot-idx') || 0);" +
+            "  if (prev > 0) return prev;" +
+            "  maxExisting += 1;" +
+            "  el.setAttribute('data-bot-idx', String(maxExisting));" +
+            "  return maxExisting;" +
+            "};" +
+            "const winH = window.innerHeight || document.documentElement.clientHeight || 1920;" +
+            "const winW = window.innerWidth || document.documentElement.clientWidth || 1080;" +
+            "const candidates = collectRoots();" +
+            "const seenEl = new Set();" +
+            "const allItems = [];" +
+            "for (let i = 0; i < candidates.length; i++) {" +
+            "  const el = candidates[i];" +
+            "  if (seenEl.has(el)) continue;" +
+            "  seenEl.add(el);" +
+            "  if (!isVisible(el)) continue;" +
+            "  const rect = el.getBoundingClientRect();" +
+            "  if (!query && (rect.bottom < -300 || rect.top > winH + 1200)) continue;" +
+            "  const tag = (el.tagName || '').toLowerCase();" +
+            "  const role = (el.getAttribute('role') || (el.isContentEditable ? 'textbox' : tag)).toLowerCase();" +
+            "  const type = (el.type || el.getAttribute('type') || '').toLowerCase();" +
+            "  const label = labelOf(el);" +
+            "  let value = '';" +
+            "  if (type === 'password') { value = el.value ? '[redacted]' : ''; }" +
+            "  else if (tag === 'input' || tag === 'textarea') { value = clean(el.value || '', 80); }" +
+            "  else if (tag === 'select') { const opt = el.options && el.selectedIndex >= 0 ? el.options[el.selectedIndex] : null; value = clean(opt ? (opt.label || opt.textContent || opt.value) : el.value, 80); }" +
+            "  else if (el.isContentEditable) { value = clean(el.innerText || '', 80); }" +
+            "  const popupEl = el.closest ? el.closest(POPUP_SEL) : null;" +
+            "  const regionEl = el.closest ? el.closest(REGION_SEL) : null;" +
+            "  const region = regionEl ? (regionEl.getAttribute('role') || regionEl.tagName.toLowerCase()) : '';" +
+            "  const popup = popupEl ? (popupEl.getAttribute('role') || popupEl.tagName.toLowerCase()) : '';" +
+            "  const inViewport = rect.bottom > 0 && rect.right > 0 && rect.top < winH && rect.left < winW;" +
+            "  const disabled = !!(el.disabled || el.getAttribute('aria-disabled') === 'true');" +
+            "  const checked = (type === 'checkbox' || type === 'radio' || role === 'checkbox' || role === 'radio' || role === 'switch') ? (el.checked === true || el.getAttribute('aria-checked') === 'true') : null;" +
+            "  const expanded = el.getAttribute('aria-expanded');" +
+            "  const selected = el.getAttribute('aria-selected');" +
+            "  const href = tag === 'a' && el.href ? String(el.href).slice(0, 140) : '';" +
+            "  if (!label && !value && !href && role !== 'textbox' && role !== 'input' && role !== 'textarea' && role !== 'select') continue;" +
+            "  const id = assignId(el);" +
+            "  const item = { id, tag, role, label, text: label, inViewport, x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };" +
+            "  if (type && type !== 'submit' && type !== 'button') item.type = type;" +
+            "  if (value) item.value = value;" +
+            "  if (region) item.region = region;" +
+            "  if (popup) item.popup = popup;" +
+            "  if (disabled) item.disabled = true;" +
+            "  if (checked !== null) item.checked = checked;" +
+            "  if (expanded === 'true' || expanded === 'false') item.expanded = expanded === 'true';" +
+            "  if (selected === 'true') item.selected = true;" +
+            "  if (href) item.href = href;" +
+            "  item._prio = (popup ? 0 : inViewport ? 1 : 2);" +
+            "  allItems.push(item);" +
+            "}" +
+            "window.__pockoIdxCounter = maxExisting;" +
+            "allItems.sort((a, b) => a._prio - b._prio || a.y - b.y || a.x - b.x);" +
+            "let filtered = allItems;" +
+            "if (query) {" +
+            "  filtered = allItems.filter(it => (it.label + ' ' + (it.value || '') + ' ' + it.role + ' ' + (it.region || '') + ' ' + (it.href || '')).toLowerCase().includes(query));" +
+            "}" +
+            "const total = filtered.length;" +
+            "const slice = filtered.slice(offset, offset + limit).map(({ _prio, ...rest }) => rest);" +
+            "const nextOffset = offset + slice.length < total ? offset + slice.length : null;" +
+            "const se = document.scrollingElement || document.documentElement || document.body;" +
+            "const scrollTop = Math.round(se ? se.scrollTop : window.scrollY || 0);" +
+            "const scrollMax = Math.max(0, Math.round((se ? se.scrollHeight : 0) - winH));" +
+            "const scrollPercent = scrollMax > 0 ? Math.min(100, Math.round((scrollTop / scrollMax) * 100)) : 100;" +
+            "let pageText = '';" +
+            "if (includeText) {" +
+            "  const root = document.querySelector('[role=\"dialog\"],[role=\"alertdialog\"],dialog[open]') || document.querySelector('main,[role=\"main\"],article') || document.body;" +
+            "  if (root) {" +
+            "    const raw = (root.innerText || '').replace(/[ \\t]+/g, ' ').replace(/\\n{3,}/g, '\\n\\n').trim();" +
+            "    if (query) {" +
+            "      const lines = raw.split('\\n').map(l => l.trim()).filter(l => l && l.toLowerCase().includes(query));" +
+            "      pageText = lines.slice(0, 15).join('\\n').slice(0, 1400);" +
+            "    } else {" +
+            "      pageText = raw.slice(0, 1600);" +
+            "    }" +
+            "  }" +
+            "}" +
+            "return { url: location.href, title: document.title || '', totalElements: total, offset, nextOffset, query: query || undefined, scroll: { top: scrollTop, max: scrollMax, percent: scrollPercent, atTop: scrollTop <= 4, atBottom: scrollMax <= 4 || scrollTop >= scrollMax - 8 }, elements: slice, pageText };";
 
-        mainHandler.post(() -> active.webView.evaluateJavascript(domIndexerJs, null));
-
-        // Fallback timeout after 6 seconds if bridge doesn't respond
-        mainHandler.postDelayed(() -> {
-            if (!future.isDone()) {
-                future.complete("{\"url\":\"" + active.url + "\",\"title\":\"" + active.title + "\",\"elements\":[]}");
-            }
-        }, 6000);
-
-        return future;
+        String fallback = "{\"url\":" + org.json.JSONObject.quote(active.url) + ",\"title\":" + org.json.JSONObject.quote(active.title) + ",\"elements\":[]}";
+        return evalBridgeAsync(active, domIndexerJs, 6000, fallback);
     }
 
-    // --- ACT: Click element by bot index ---
+    // --- ACT: Click element by bot index, visible label text, or CSS selector ---
     public CompletableFuture<Boolean> clickElementById(int id) {
-        CompletableFuture<Boolean> future = new CompletableFuture<>();
+        return clickElement(id, null, null).thenApply(res -> res.optBoolean("ok", false));
+    }
+
+    public CompletableFuture<JSONObject> clickElement(Integer id, String text, String selector) {
+        CompletableFuture<JSONObject> future = new CompletableFuture<>();
+        String safeText = org.json.JSONObject.quote(text == null ? "" : text.trim());
+        String safeSel = org.json.JSONObject.quote(selector == null ? "" : selector.trim());
         String js = String.format(
             "(function() {" +
-            "  const el = document.querySelector('[data-bot-idx=\"%d\"]');" +
-            "  if (el) {" +
-            "    el.scrollIntoView({block: 'center', inline: 'center'});" +
-            "    el.focus();" +
+            "  try {" +
+            "    const targetId = %d;" +
+            "    const targetText = (%s).toLowerCase();" +
+            "    const targetSel = %s;" +
+            "    const isVis = (el) => { if (!el) return false; const st = getComputedStyle(el); if (st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity||'1')===0) return false; const r = el.getBoundingClientRect(); return r.width>2 && r.height>2; };" +
+            "    const findDeep = (pred) => {" +
+            "      const seen = new Set(); let found = null;" +
+            "      const walk = (root) => {" +
+            "        if (!root || seen.has(root) || found) return; seen.add(root);" +
+            "        if (targetId > 0) { const hit = root.querySelector('[data-bot-idx=\"' + targetId + '\"]'); if (hit) { found = hit; return; } }" +
+            "        else if (targetSel) { try { const hit = root.querySelector(targetSel); if (hit && isVis(hit)) { found = hit; return; } } catch(e) {} }" +
+            "        const all = root.querySelectorAll('*');" +
+            "        for (let i = 0; i < all.length && !found; i++) { if (all[i].shadowRoot) walk(all[i].shadowRoot); }" +
+            "      };" +
+            "      walk(document); return found;" +
+            "    };" +
+            "    let el = (targetId > 0 || targetSel) ? findDeep() : null;" +
+            "    if (!el && targetText) {" +
+            "      const scope = document.querySelector('[role=\"dialog\"],[role=\"alertdialog\"],dialog[open]') || document;" +
+            "      const nodes = Array.from(scope.querySelectorAll('a,button,input,select,textarea,[role=\"button\"],[role=\"link\"],[role=\"menuitem\"],[role=\"option\"],[role=\"tab\"],[onclick],label,summary')).filter(isVis);" +
+            "      const textOf = (n) => (n.getAttribute('aria-label') || n.innerText || n.textContent || n.value || n.placeholder || n.title || '').replace(/\\s+/g,' ').trim().toLowerCase();" +
+            "      el = nodes.find(n => textOf(n) === targetText) || nodes.find(n => textOf(n).includes(targetText));" +
+            "      if (!el && scope !== document) {" +
+            "        const all = Array.from(document.querySelectorAll('a,button,input,select,textarea,[role=\"button\"],[role=\"link\"],[role=\"menuitem\"],[role=\"option\"],[role=\"tab\"],[onclick],label,summary')).filter(isVis);" +
+            "        el = all.find(n => textOf(n) === targetText) || all.find(n => textOf(n).includes(targetText));" +
+            "      }" +
+            "    }" +
+            "    if (!el) return JSON.stringify({ ok: false, error: 'Element not found on page.' });" +
+            "    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return JSON.stringify({ ok: false, error: 'Element is disabled.' });" +
+            "    el.scrollIntoView({ block: 'center', inline: 'center' });" +
+            "    if (el.focus) el.focus();" +
+            "    const r = el.getBoundingClientRect();" +
+            "    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;" +
+            "    for (const ev of ['pointerdown','mousedown','pointerup','mouseup']) {" +
+            "      try { el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, clientX: cx, clientY: cy })); } catch(e) {}" +
+            "    }" +
             "    el.click();" +
-            "    return 'true';" +
+            "    return JSON.stringify({ ok: true, tag: (el.tagName||'').toLowerCase(), label: (el.getAttribute('aria-label')||el.innerText||el.value||'').replace(/\\s+/g,' ').trim().slice(0,80) });" +
+            "  } catch (err) {" +
+            "    return JSON.stringify({ ok: false, error: String((err && err.message) || err) });" +
             "  }" +
-            "  return 'false';" +
-            "})();", id);
+            "})();", id == null ? 0 : id, safeText, safeSel);
 
         mainHandler.post(() -> {
             Tab active = getActiveTab();
             if (active == null) {
-                future.complete(false);
+                future.complete(answer(false, "The browser has no page open."));
                 return;
             }
-            active.webView.evaluateJavascript(js, result -> {
-                boolean success = result != null && result.contains("true");
-                future.complete(success);
-            });
+            active.webView.evaluateJavascript(js, result -> future.complete(readAnswer(result)));
         });
         return future;
     }
 
-    // --- ACT: Input text by bot index ---
-    /**
-     * Types text into the element that carries the given index.
-     *
-     * The setter for a field's value lives on the prototype of the element's own kind, and an
-     * input and a textarea each have their own. Calling the wrong one throws, which is why a
-     * textarea used to come back as a failure while an input was fine. The prototype of the
-     * element itself is asked instead, so a text field, a textarea and a dropdown are all typed
-     * into.
-     *
-     * The answer carries the reason when the text did not go in, so the agent is told what went
-     * wrong instead of only that something did.
-     */
+    // --- ACT: Input text by bot index (with optional Enter/submit) ---
     public CompletableFuture<JSONObject> inputTextById(int id, String text, boolean clear) {
+        return inputTextById(id, text, clear, false);
+    }
+
+    public CompletableFuture<JSONObject> inputTextById(int id, String text, boolean clear, boolean submit) {
         CompletableFuture<JSONObject> future = new CompletableFuture<>();
         String safeText = org.json.JSONObject.quote(text != null ? text : "");
         String js = String.format(
             "(function() {" +
             "  try {" +
-            "    const el = document.querySelector('[data-bot-idx=\"%d\"]');" +
+            "    const findById = (root, tid) => {" +
+            "      let hit = root.querySelector('[data-bot-idx=\"' + tid + '\"]');" +
+            "      if (hit) return hit;" +
+            "      const all = root.querySelectorAll('*');" +
+            "      for (let i = 0; i < all.length; i++) { if (all[i].shadowRoot) { hit = findById(all[i].shadowRoot, tid); if (hit) return hit; } }" +
+            "      return null;" +
+            "    };" +
+            "    const el = findById(document, %d);" +
             "    if (!el) return JSON.stringify({ ok: false, error: 'No element with that ID is on the page.' });" +
             "    if (el.disabled || el.readOnly) return JSON.stringify({ ok: false, error: 'That field cannot be typed into.' });" +
             "    const tag = (el.tagName || '').toLowerCase();" +
@@ -631,9 +779,10 @@ public class BotBrowserInstance {
             "      const wanted = %s;" +
             "      const options = Array.from(el.options || []);" +
             "      const match = options.find(o => o.value === wanted)" +
-            "                 || options.find(o => (o.label || o.textContent || '').trim() === wanted.trim());" +
+            "                 || options.find(o => (o.label || o.textContent || '').trim() === wanted.trim())" +
+            "                 || options.find(o => (o.label || o.textContent || '').trim().toLowerCase().includes(wanted.trim().toLowerCase()));" +
             "      if (!match) return JSON.stringify({ ok: false, error: 'That dropdown has no option called ' + wanted," +
-            "                                                          options: options.map(o => o.value) });" +
+            "                                                          options: options.slice(0, 30).map(o => o.value) });" +
             "      el.value = match.value;" +
             "      el.dispatchEvent(new Event('input', { bubbles: true }));" +
             "      el.dispatchEvent(new Event('change', { bubbles: true }));" +
@@ -641,7 +790,7 @@ public class BotBrowserInstance {
             "    }" +
             "    el.scrollIntoView({ block: 'center', inline: 'center' });" +
             "    el.focus();" +
-            "    const value = %s ? %s : (el.value || '') + %s;" +
+            "    const value = %s ? %s : (el.value || el.textContent || '') + %s;" +
             "    if (el.isContentEditable) {" +
             "      el.textContent = value;" +
             "    } else {" +
@@ -656,11 +805,18 @@ public class BotBrowserInstance {
             "    }" +
             "    el.dispatchEvent(new Event('input', { bubbles: true }));" +
             "    el.dispatchEvent(new Event('change', { bubbles: true }));" +
-            "    return JSON.stringify({ ok: true, value: el.value === undefined ? '' : el.value });" +
+            "    if (%s) {" +
+            "      const opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };" +
+            "      el.dispatchEvent(new KeyboardEvent('keydown', opts));" +
+            "      el.dispatchEvent(new KeyboardEvent('keypress', opts));" +
+            "      el.dispatchEvent(new KeyboardEvent('keyup', opts));" +
+            "      if (el.form && typeof el.form.requestSubmit === 'function') { try { el.form.requestSubmit(); } catch(e) {} }" +
+            "    }" +
+            "    return JSON.stringify({ ok: true, submitted: %s, value: el.type === 'password' ? '[redacted]' : (el.value === undefined ? (el.textContent || '') : el.value) });" +
             "  } catch (err) {" +
             "    return JSON.stringify({ ok: false, error: String((err && err.message) || err) });" +
             "  }" +
-            "})();", id, safeText, clear ? "true" : "false", safeText, safeText);
+            "})();", id, safeText, clear ? "true" : "false", safeText, safeText, submit ? "true" : "false", submit ? "true" : "false");
 
         mainHandler.post(() -> {
             Tab active = getActiveTab();
@@ -671,6 +827,192 @@ public class BotBrowserInstance {
             active.webView.evaluateJavascript(js, result -> future.complete(readAnswer(result)));
         });
         return future;
+    }
+
+    // --- ACT: Press keyboard key on active element ---
+    public CompletableFuture<JSONObject> pressKey(String key) {
+        CompletableFuture<JSONObject> future = new CompletableFuture<>();
+        String safeKey = org.json.JSONObject.quote(key == null ? "Enter" : key.trim());
+        String js = "(function(){" +
+            "try{" +
+            "const k=" + safeKey + ";" +
+            "const codeMap={Enter:13,Escape:27,Tab:9,Backspace:8,ArrowDown:40,ArrowUp:38,ArrowLeft:37,ArrowRight:39,' ':32};" +
+            "const kc=codeMap[k]||0;" +
+            "const el=document.activeElement||document.body;" +
+            "const o={key:k,code:k,keyCode:kc,which:kc,bubbles:true,cancelable:true};" +
+            "el.dispatchEvent(new KeyboardEvent('keydown',o));" +
+            "el.dispatchEvent(new KeyboardEvent('keypress',o));" +
+            "el.dispatchEvent(new KeyboardEvent('keyup',o));" +
+            "if(k==='Enter'&&el.form&&typeof el.form.requestSubmit==='function'){try{el.form.requestSubmit();}catch(e){}}" +
+            "return JSON.stringify({ok:true,key:k});" +
+            "}catch(e){return JSON.stringify({ok:false,error:String(e)});}" +
+            "})();";
+        mainHandler.post(() -> {
+            Tab active = getActiveTab();
+            if (active == null) {
+                future.complete(answer(false, "The browser has no page open."));
+                return;
+            }
+            active.webView.evaluateJavascript(js, result -> future.complete(readAnswer(result)));
+        });
+        return future;
+    }
+
+    // --- ACT: Smart OpenBUA scroll (auto-resolves modal/feed/page scrollable container) ---
+    public CompletableFuture<JSONObject> scrollSmart(String direction, String selector, int amount) {
+        CompletableFuture<JSONObject> future = new CompletableFuture<>();
+        String dir = direction == null ? "down" : direction.trim().toLowerCase();
+        String safeDir = org.json.JSONObject.quote(dir);
+        String safeSel = org.json.JSONObject.quote(selector == null ? "" : selector.trim());
+        String js = "(function(){" +
+            "try{" +
+            "const dir=" + safeDir + ";const sel=" + safeSel + ";const amt=" + amount + ";" +
+            "const canScroll=(el)=>el&&(el.scrollHeight-el.clientHeight>12)&&/(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY);" +
+            "let box=sel?document.querySelector(sel):null;" +
+            "if(!box){" +
+            "  const modal=document.querySelector('[role=\"dialog\"],[role=\"alertdialog\"],dialog[open]');" +
+            "  if(modal){if(canScroll(modal))box=modal;else{const kids=modal.querySelectorAll('*');for(let i=0;i<kids.length;i++){if(canScroll(kids[i])){box=kids[i];break;}}}}" +
+            "}" +
+            "if(!box)box=document.scrollingElement||document.documentElement||document.body;" +
+            "const vh=box===document.scrollingElement||box===document.documentElement||box===document.body?(window.innerHeight||800):(box.clientHeight||600);" +
+            "const step=amt>0?amt:Math.round(vh*0.75);" +
+            "const before=Math.round(box.scrollTop);" +
+            "const max=Math.max(0,Math.round(box.scrollHeight-vh));" +
+            "if(dir==='top')box.scrollTop=0;" +
+            "else if(dir==='bottom')box.scrollTop=max;" +
+            "else if(dir==='up')box.scrollTop=Math.max(0,before-step);" +
+            "else box.scrollTop=Math.min(max,before+step);" +
+            "const after=Math.round(box.scrollTop);" +
+            "const percent=max>0?Math.min(100,Math.round((after/max)*100)):100;" +
+            "return JSON.stringify({ok:true,direction:dir,movedPx:after-before,beforeTop:before,afterTop:after,maxScroll:max,percent,atTop:after<=4,atBottom:max<=4||after>=max-8});" +
+            "}catch(e){return JSON.stringify({ok:false,error:String(e)});}" +
+            "})();";
+        mainHandler.post(() -> {
+            Tab active = getActiveTab();
+            if (active == null) {
+                future.complete(answer(false, "The browser has no page open."));
+                return;
+            }
+            active.webView.evaluateJavascript(js, result -> future.complete(readAnswer(result)));
+        });
+        return future;
+    }
+
+    // --- ACT: OpenBUA Instant Event-Driven Step Sequence (zero LLM round-trip lag) ---
+    public CompletableFuture<JSONObject> runSteps(JSONArray steps, boolean stopOnError) {
+        final Tab active = getActiveTab();
+        if (active == null) {
+            CompletableFuture<JSONObject> empty = new CompletableFuture<>();
+            empty.complete(answer(false, "The browser has no page open."));
+            return empty;
+        }
+        String stepsJson = steps == null ? "[]" : steps.toString();
+        String script =
+            "const steps = " + stepsJson + ";" +
+            "const stopOnError = " + (stopOnError ? "true" : "false") + ";" +
+            "const tStart = Date.now();" +
+            "const isVis = (el) => { if (!el || el.nodeType !== 1) return false; const st = getComputedStyle(el); if (st.display==='none'||st.visibility==='hidden'||parseFloat(st.opacity||'1')===0) return false; const r = el.getBoundingClientRect(); return r.width>2 && r.height>2; };" +
+            "const textOf = (n) => (n.getAttribute && n.getAttribute('aria-label') || n.innerText || n.textContent || n.value || n.placeholder || n.title || '').replace(/\\s+/g,' ').trim().toLowerCase();" +
+            "const findDeepId = (root, tid) => { let h = root.querySelector('[data-bot-idx=\"'+tid+'\"]'); if (h) return h; const all = root.querySelectorAll('*'); for (let i=0;i<all.length;i++) if (all[i].shadowRoot) { h = findDeepId(all[i].shadowRoot, tid); if (h) return h; } return null; };" +
+            "const findTarget = (s) => {" +
+            "  if (s.id > 0) { const el = findDeepId(document, s.id); return el && isVis(el) ? el : el; }" +
+            "  if (s.selector) { try { const el = document.querySelector(s.selector); if (el && isVis(el)) return el; } catch(e) {} }" +
+            "  if (s.text) {" +
+            "    const q = String(s.text).trim().toLowerCase();" +
+            "    const scope = document.querySelector('[role=\"dialog\"],[role=\"alertdialog\"],dialog[open]') || document;" +
+            "    const sel = 'a,button,input,select,textarea,[contenteditable],[role=\"button\"],[role=\"link\"],[role=\"textbox\"],[role=\"menuitem\"],[role=\"option\"],[role=\"tab\"],[onclick],label,summary';" +
+            "    const pick = (root) => { const list = Array.from(root.querySelectorAll(sel)).filter(isVis); return list.find(n => textOf(n) === q) || list.find(n => textOf(n).includes(q)); };" +
+            "    return pick(scope) || (scope !== document ? pick(document) : null);" +
+            "  }" +
+            "  return null;" +
+            "};" +
+            "const waitFor = (fn, maxMs) => new Promise((resolve) => {" +
+            "  const hit = fn(); if (hit) return resolve(hit);" +
+            "  let done = false; let obs = null; let iv = null; let to = null;" +
+            "  const finish = (v) => { if (done) return; done = true; try{obs&&obs.disconnect();}catch(e){} clearInterval(iv); clearTimeout(to); resolve(v); };" +
+            "  const check = () => { const v = fn(); if (v) finish(v); };" +
+            "  try { obs = new MutationObserver(check); obs.observe(document.documentElement || document, { childList: true, subtree: true, attributes: true }); } catch(e) {}" +
+            "  iv = setInterval(check, 50);" +
+            "  to = setTimeout(() => finish(fn()), Math.max(100, Math.min(5000, maxMs || 1500)));" +
+            "});" +
+            "const results = []; let completed = 0;" +
+            "for (let i = 0; i < Math.min(steps.length, 12); i++) {" +
+            "  const s = steps[i] || {}; const op = String(s.op || '').toLowerCase(); const st0 = Date.now();" +
+            "  const maxWait = Math.max(100, Math.min(5000, Number(s.waitForMs || s.wait_for_ms || 1500)));" +
+            "  try {" +
+            "    if (op === 'wait_for') {" +
+            "      const gone = !!s.gone;" +
+            "      const q = String(s.text || '').trim().toLowerCase();" +
+            "      const ok = await waitFor(() => {" +
+            "        const present = s.selector ? !!(document.querySelector(s.selector) && isVis(document.querySelector(s.selector))) : (q ? (document.body && (document.body.innerText || '').toLowerCase().includes(q)) : true);" +
+            "        return gone ? !present : present;" +
+            "      }, maxWait);" +
+            "      if (!ok) throw new Error('Timed out waiting for ' + (s.text || s.selector || 'condition'));" +
+            "      results.push({ index: i, op, ok: true, elapsedMs: Date.now() - st0, message: 'Condition ready' }); completed++;" +
+            "    } else if (op === 'scroll') {" +
+            "      const dir = String(s.direction || 'down').toLowerCase();" +
+            "      const box = (s.selector && document.querySelector(s.selector)) || document.scrollingElement || document.documentElement || document.body;" +
+            "      const vh = window.innerHeight || 800; const step = Number(s.amount) > 0 ? Number(s.amount) : Math.round(vh * 0.75);" +
+            "      const max = Math.max(0, box.scrollHeight - vh);" +
+            "      if (dir === 'top') box.scrollTop = 0; else if (dir === 'bottom') box.scrollTop = max; else if (dir === 'up') box.scrollTop = Math.max(0, box.scrollTop - step); else box.scrollTop = Math.min(max, box.scrollTop + step);" +
+            "      results.push({ index: i, op, ok: true, elapsedMs: Date.now() - st0, message: 'Scrolled ' + dir }); completed++;" +
+            "    } else if (op === 'key') {" +
+            "      const k = String(s.key || 'Enter'); const el = document.activeElement || document.body;" +
+            "      const kc = ({Enter:13,Escape:27,Tab:9,Backspace:8,ArrowDown:40,ArrowUp:38})[k] || 0;" +
+            "      const o = { key: k, code: k, keyCode: kc, which: kc, bubbles: true, cancelable: true };" +
+            "      el.dispatchEvent(new KeyboardEvent('keydown', o)); el.dispatchEvent(new KeyboardEvent('keypress', o)); el.dispatchEvent(new KeyboardEvent('keyup', o));" +
+            "      if (k === 'Enter' && el.form && el.form.requestSubmit) { try { el.form.requestSubmit(); } catch(e) {} }" +
+            "      results.push({ index: i, op, ok: true, elapsedMs: Date.now() - st0, message: 'Pressed ' + k }); completed++;" +
+            "    } else if (op === 'click') {" +
+            "      const el = await waitFor(() => { const t = findTarget(s); return t && !t.disabled && t.getAttribute('aria-disabled') !== 'true' ? t : null; }, maxWait);" +
+            "      if (!el) throw new Error('Target not found: ' + (s.id || s.text || s.selector || 'unknown'));" +
+            "      el.scrollIntoView({ block: 'center', inline: 'center' }); if (el.focus) el.focus();" +
+            "      const r = el.getBoundingClientRect(); const cx = r.left + r.width/2, cy = r.top + r.height/2;" +
+            "      for (const ev of ['pointerdown','mousedown','pointerup','mouseup']) { try { el.dispatchEvent(new MouseEvent(ev, { bubbles: true, cancelable: true, clientX: cx, clientY: cy })); } catch(e) {} }" +
+            "      el.click();" +
+            "      results.push({ index: i, op, ok: true, elapsedMs: Date.now() - st0, message: 'Clicked ' + (textOf(el) || el.tagName).slice(0, 60) }); completed++;" +
+            "    } else if (op === 'type' || op === 'fill') {" +
+            "      const el = await waitFor(() => { const t = findTarget(s); return t && !t.disabled && !t.readOnly ? t : null; }, maxWait);" +
+            "      if (!el) throw new Error('Input not found: ' + (s.id || s.text || s.selector || 'unknown'));" +
+            "      const valStr = String(s.value !== undefined ? s.value : (s.text_value !== undefined ? s.text_value : (s.id || s.selector ? (s.text || '') : '')));" +
+            "      const clear = s.clear !== undefined ? !!s.clear : (op === 'fill');" +
+            "      el.scrollIntoView({ block: 'center', inline: 'center' }); el.focus();" +
+            "      const tag = (el.tagName || '').toLowerCase();" +
+            "      if (tag === 'select') {" +
+            "        const opts = Array.from(el.options || []); const m = opts.find(o => o.value === valStr || (o.label||o.textContent||'').trim().toLowerCase() === valStr.trim().toLowerCase());" +
+            "        if (!m) throw new Error('Option not found: ' + valStr);" +
+            "        el.value = m.value;" +
+            "      } else if (el.isContentEditable) {" +
+            "        el.textContent = clear ? valStr : (el.textContent || '') + valStr;" +
+            "      } else {" +
+            "        const nextVal = clear ? valStr : (el.value || '') + valStr;" +
+            "        let setter = null, proto = Object.getPrototypeOf(el);" +
+            "        while (proto && !setter) { const d = Object.getOwnPropertyDescriptor(proto, 'value'); if (d && d.set) setter = d.set; else proto = Object.getPrototypeOf(proto); }" +
+            "        if (setter) setter.call(el, nextVal); else el.value = nextVal;" +
+            "      }" +
+            "      el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));" +
+            "      if (s.enter || s.submit) {" +
+            "        const o = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };" +
+            "        el.dispatchEvent(new KeyboardEvent('keydown', o)); el.dispatchEvent(new KeyboardEvent('keypress', o)); el.dispatchEvent(new KeyboardEvent('keyup', o));" +
+            "        if (el.form && el.form.requestSubmit) { try { el.form.requestSubmit(); } catch(e) {} }" +
+            "      }" +
+            "      results.push({ index: i, op, ok: true, elapsedMs: Date.now() - st0, message: 'Entered ' + valStr.length + ' chars' + ((s.enter||s.submit)?' + Enter':'') }); completed++;" +
+            "    } else {" +
+            "      throw new Error('Unknown step op: ' + op);" +
+            "    }" +
+            "    if (i + 1 < steps.length) await new Promise(r => setTimeout(r, 60));" +
+            "  } catch (err) {" +
+            "    results.push({ index: i, op, ok: false, elapsedMs: Date.now() - st0, message: String((err && err.message) || err) });" +
+            "    if (stopOnError) break;" +
+            "  }" +
+            "}" +
+            "return { ok: completed === results.length && results.every(r => r.ok), completed, total: Math.min(steps.length, 12), totalElapsedMs: Date.now() - tStart, steps: results };";
+
+        return evalBridgeAsync(active, script, 22000, "{\"ok\":false,\"error\":\"Step sequence timed out\",\"steps\":[]}")
+            .thenApply(raw -> {
+                try { return new JSONObject(raw); }
+                catch (Exception e) { return answer(false, "Invalid step response"); }
+            });
     }
 
     /** The answer of a page, with the reason when there is one. */
@@ -731,8 +1073,12 @@ public class BotBrowserInstance {
         });
     }
 
-    // --- VISION: Capture off-screen snapshot directly from WebView buffer ---
+    // --- VISION: Capture lightweight scaled off-screen snapshot from WebView buffer ---
     public CompletableFuture<String> captureScreenshotBase64(int targetWidth, int targetHeight) {
+        return captureScreenshotBase64(targetWidth, targetHeight, 70);
+    }
+
+    public CompletableFuture<String> captureScreenshotBase64(int maxWidth, int maxHeight, int quality) {
         CompletableFuture<String> future = new CompletableFuture<>();
         mainHandler.post(() -> {
             try {
@@ -741,15 +1087,22 @@ public class BotBrowserInstance {
                     future.completeExceptionally(new IllegalStateException("The browser has no page open."));
                     return;
                 }
-                int width = active.webView.getWidth() > 0 ? active.webView.getWidth() : targetWidth > 0 ? targetWidth : 1080;
-                int height = active.webView.getHeight() > 0 ? active.webView.getHeight() : targetHeight > 0 ? targetHeight : 1920;
+                int srcW = active.webView.getWidth() > 0 ? active.webView.getWidth() : 1080;
+                int srcH = active.webView.getHeight() > 0 ? active.webView.getHeight() : 1920;
+                int capW = maxWidth > 0 ? Math.min(srcW, maxWidth) : srcW;
+                int capH = maxHeight > 0 ? Math.min(srcH, maxHeight) : srcH;
+                float scale = Math.min(1f, Math.min((float) capW / srcW, (float) capH / srcH));
+                int outW = Math.max(1, Math.round(srcW * scale));
+                int outH = Math.max(1, Math.round(srcH * scale));
 
-                Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                Bitmap bitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
                 Canvas canvas = new Canvas(bitmap);
+                if (scale < 0.999f) canvas.scale(scale, scale);
                 active.webView.draw(canvas);
 
                 ByteArrayOutputStream stream = new ByteArrayOutputStream();
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 75, stream);
+                int safeQ = Math.max(40, Math.min(90, quality));
+                bitmap.compress(Bitmap.CompressFormat.JPEG, safeQ, stream);
                 byte[] bytes = stream.toByteArray();
                 bitmap.recycle();
                 future.complete(Base64.encodeToString(bytes, Base64.NO_WRAP));

@@ -240,12 +240,17 @@ public class BotBrowserServer extends Thread {
             case "newtab": {
                 String url = body.optString("url", "");
                 BotBrowserInstance.Tab tab = browser.openTab(url);
-                sendJson(out, 200, new JSONObject()
+                if (!url.isEmpty() && body.optBoolean("waitForLoad", true)) {
+                    waitForPageLoad(browser, 0, false);
+                }
+                JSONObject res = new JSONObject()
                     .put("success", true)
                     .put("tabIndex", browser.getActiveIndex())
                     .put("tabCount", browser.getTabCount())
                     .put("url", tab == null ? "" : tab.url)
-                    .put("tabs", browser.tabSummaries()));
+                    .put("tabs", browser.tabSummaries());
+                if (body.optBoolean("observe", true)) attachDom(browser, res, "", 0, 40, true);
+                sendJson(out, 200, res);
                 break;
             }
 
@@ -255,12 +260,14 @@ public class BotBrowserServer extends Thread {
                     sendJson(out, 400, new JSONObject().put("error", "No tab at index " + index));
                     return;
                 }
-                sendJson(out, 200, new JSONObject()
+                JSONObject res = new JSONObject()
                     .put("success", true)
                     .put("activeTab", browser.getActiveIndex())
                     .put("url", browser.getCurrentUrl())
                     .put("title", browser.getCurrentTitle())
-                    .put("tabs", browser.tabSummaries()));
+                    .put("tabs", browser.tabSummaries());
+                if (body.optBoolean("observe", true)) attachDom(browser, res, "", 0, 40, true);
+                sendJson(out, 200, res);
                 break;
             }
 
@@ -291,19 +298,7 @@ public class BotBrowserServer extends Thread {
                 browser.navigate(url);
 
                 if (waitForLoad) {
-                    // Wait for the load to begin before waiting for it to end. A WebView that has not
-                    // been asked for anything reports neither loading nor progress, so a wait on those
-                    // alone called the page settled before it had started, and the bot saw a blank page.
-                    long started = System.currentTimeMillis() + 8000;
-                    while (System.currentTimeMillis() < started && browser.navigationCount() == before) {
-                        Thread.sleep(50);
-                    }
-                    int checks = 0;
-                    while (checks < 50) {
-                        Thread.sleep(200);
-                        checks++;
-                        if (!browser.isLoading() && browser.getLoadProgress() >= 90) break;
-                    }
+                    waitForPageLoad(browser, before, true);
                 }
 
                 JSONObject res = new JSONObject();
@@ -311,13 +306,18 @@ public class BotBrowserServer extends Thread {
                 res.put("url", browser.getCurrentUrl());
                 res.put("title", browser.getCurrentTitle());
                 res.put("isLoading", browser.isLoading());
+                if (body.optBoolean("observe", true)) attachDom(browser, res, "", 0, 40, true);
                 sendJson(out, 200, res);
                 break;
             }
 
             case "dom": {
                 try {
-                    String domJson = browser.extractInteractiveDom().get(8, TimeUnit.SECONDS);
+                    String query = body.optString("query", "");
+                    int offset = body.optInt("offset", 0);
+                    int limit = body.optInt("limit", 40);
+                    boolean includeText = body.optBoolean("includeText", true);
+                    String domJson = browser.extractInteractiveDom(query, offset, limit, includeText).get(8, TimeUnit.SECONDS);
                     sendRawJson(out, 200, domJson);
                 } catch (Exception e) {
                     sendJson(out, 500, new JSONObject().put("error", "DOM extraction failed: " + e.getMessage()));
@@ -326,18 +326,31 @@ public class BotBrowserServer extends Thread {
             }
 
             case "click": {
-                if (body.has("id")) {
-                    int id = body.getInt("id");
-                    boolean success = browser.clickElementById(id).get(5, TimeUnit.SECONDS);
-                    sendJson(out, 200, new JSONObject().put("success", success).put("id", id));
+                JSONObject res;
+                if (body.has("id") || body.has("text") || body.has("selector")) {
+                    Integer id = body.has("id") ? body.optInt("id", 0) : null;
+                    String text = body.optString("text", "");
+                    String selector = body.optString("selector", "");
+                    JSONObject ans = browser.clickElement(id != null && id > 0 ? id : null, text, selector).get(6, TimeUnit.SECONDS);
+                    boolean success = ans.optBoolean("ok", false);
+                    res = new JSONObject().put("success", success);
+                    if (id != null && id > 0) res.put("id", id);
+                    if (ans.has("label")) res.put("label", ans.optString("label"));
+                    if (!success && ans.has("error")) res.put("error", ans.optString("error"));
                 } else if (body.has("x") && body.has("y")) {
                     float x = (float) body.getDouble("x");
                     float y = (float) body.getDouble("y");
                     browser.tapCoordinates(x, y);
-                    sendJson(out, 200, new JSONObject().put("success", true).put("x", x).put("y", y));
+                    res = new JSONObject().put("success", true).put("x", x).put("y", y);
                 } else {
-                    sendJson(out, 400, new JSONObject().put("error", "Provide 'id' or coordinates 'x' and 'y'"));
+                    sendJson(out, 400, new JSONObject().put("error", "Provide 'id', 'text', 'selector', or coordinates 'x' and 'y'"));
+                    return;
                 }
+                if (res.optBoolean("success", false) && body.optBoolean("observe", true)) {
+                    settleAfterAction(browser, 180);
+                    attachDom(browser, res, "", 0, 40, true);
+                }
+                sendJson(out, 200, res);
                 break;
             }
 
@@ -345,34 +358,88 @@ public class BotBrowserServer extends Thread {
                 int id = body.optInt("id", -1);
                 String text = body.optString("text", "");
                 boolean clear = body.optBoolean("clear", false);
+                boolean submit = body.optBoolean("submit", false) || body.optBoolean("enter", false);
                 if (id <= 0) {
                     sendJson(out, 400, new JSONObject().put("error", "Missing or invalid element id"));
                     return;
                 }
-                JSONObject answer = browser.inputTextById(id, text, clear).get(5, TimeUnit.SECONDS);
+                JSONObject answer = browser.inputTextById(id, text, clear, submit).get(5, TimeUnit.SECONDS);
                 boolean success = answer.optBoolean("ok", false);
                 JSONObject res = new JSONObject().put("success", success).put("id", id);
                 // The reason travels with the answer, so the agent is told why the text did not go in.
                 if (!success && answer.has("error")) res.put("error", answer.optString("error"));
                 if (answer.has("options")) res.put("options", answer.optJSONArray("options"));
                 if (answer.has("value")) res.put("value", answer.optString("value"));
+                if (submit) res.put("submitted", true);
+                if (success && body.optBoolean("observe", true)) {
+                    settleAfterAction(browser, submit ? 300 : 120);
+                    attachDom(browser, res, "", 0, 40, true);
+                }
+                sendJson(out, 200, res);
+                break;
+            }
+
+            case "key": {
+                String key = body.optString("key", "Enter");
+                JSONObject ans = browser.pressKey(key).get(5, TimeUnit.SECONDS);
+                JSONObject res = new JSONObject().put("success", ans.optBoolean("ok", false)).put("key", key);
+                if (ans.has("error")) res.put("error", ans.optString("error"));
+                if (res.optBoolean("success", false) && body.optBoolean("observe", true)) {
+                    settleAfterAction(browser, 180);
+                    attachDom(browser, res, "", 0, 40, true);
+                }
                 sendJson(out, 200, res);
                 break;
             }
 
             case "scroll": {
-                int dx = body.optInt("dx", 0);
-                int dy = body.optInt("dy", body.optString("direction", "").equals("up") ? -400 : 400);
-                browser.scroll(dx, dy);
-                sendJson(out, 200, new JSONObject().put("success", true).put("dx", dx).put("dy", dy));
+                String direction = body.optString("direction", "");
+                String selector = body.optString("selector", "");
+                int amount = body.optInt("amount", 0);
+                if (direction.isEmpty()) {
+                    int dy = body.optInt("dy", 400);
+                    direction = dy < 0 ? "up" : "down";
+                    if (amount == 0) amount = Math.abs(dy);
+                }
+                JSONObject ans = browser.scrollSmart(direction, selector, amount).get(5, TimeUnit.SECONDS);
+                JSONObject res = new JSONObject()
+                    .put("success", ans.optBoolean("ok", true))
+                    .put("direction", direction)
+                    .put("movedPx", ans.optInt("movedPx", 0))
+                    .put("percent", ans.optInt("percent", 0))
+                    .put("atTop", ans.optBoolean("atTop", false))
+                    .put("atBottom", ans.optBoolean("atBottom", false));
+                if (body.optBoolean("observe", true)) {
+                    settleAfterAction(browser, 120);
+                    attachDom(browser, res, "", 0, 40, true);
+                }
+                sendJson(out, 200, res);
+                break;
+            }
+
+            case "run_steps": {
+                JSONArray steps = body.optJSONArray("steps");
+                if (steps == null || steps.length() == 0 || steps.length() > 12) {
+                    sendJson(out, 400, new JSONObject().put("error", "Provide between 1 and 12 steps"));
+                    return;
+                }
+                boolean stopOnError = body.optBoolean("stopOnError", true);
+                JSONObject res = browser.runSteps(steps, stopOnError).get(25, TimeUnit.SECONDS);
+                res.put("success", res.optBoolean("ok", false));
+                if (body.optBoolean("observe", true)) {
+                    settleAfterAction(browser, 220);
+                    attachDom(browser, res, "", 0, 40, true);
+                }
+                sendJson(out, 200, res);
                 break;
             }
 
             case "screenshot": {
                 try {
-                    int width = body.optInt("width", 1080);
-                    int height = body.optInt("height", 1920);
-                    String base64 = browser.captureScreenshotBase64(width, height).get(6, TimeUnit.SECONDS);
+                    int width = body.optInt("width", 540);
+                    int height = body.optInt("height", 960);
+                    int quality = body.optInt("quality", 70);
+                    String base64 = browser.captureScreenshotBase64(width, height, quality).get(6, TimeUnit.SECONDS);
                     JSONObject res = new JSONObject();
                     res.put("success", true);
                     res.put("mimeType", "image/jpeg");
@@ -422,12 +489,49 @@ public class BotBrowserServer extends Thread {
                     sendJson(out, 400, new JSONObject().put("error", "Unknown cmd: " + cmd));
                     return;
                 }
-                sendJson(out, 200, new JSONObject().put("success", true).put("cmd", cmd));
+                JSONObject res = new JSONObject().put("success", true).put("cmd", cmd);
+                if (body.optBoolean("observe", true)) {
+                    settleAfterAction(browser, 300);
+                    attachDom(browser, res, "", 0, 40, true);
+                }
+                sendJson(out, 200, res);
                 break;
             }
 
             default:
                 sendJson(out, 404, new JSONObject().put("error", "Unknown browser action: " + action));
+        }
+    }
+
+    private void waitForPageLoad(BotBrowserInstance browser, long beforeNavCount, boolean waitForStart) throws InterruptedException {
+        if (waitForStart) {
+            long started = System.currentTimeMillis() + 6000;
+            while (System.currentTimeMillis() < started && browser.navigationCount() == beforeNavCount) {
+                Thread.sleep(40);
+            }
+        }
+        long deadline = System.currentTimeMillis() + 9000;
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(60);
+            if (!browser.isLoading() && browser.getLoadProgress() >= 95) {
+                Thread.sleep(140);
+                break;
+            }
+        }
+    }
+
+    private void settleAfterAction(BotBrowserInstance browser, long minDelayMs) throws InterruptedException {
+        Thread.sleep(minDelayMs);
+        if (browser.isLoading()) {
+            waitForPageLoad(browser, 0, false);
+        }
+    }
+
+    private void attachDom(BotBrowserInstance browser, JSONObject res, String query, int offset, int limit, boolean includeText) {
+        try {
+            String domJson = browser.extractInteractiveDom(query, offset, limit, includeText).get(5, TimeUnit.SECONDS);
+            res.put("dom", new JSONObject(domJson));
+        } catch (Exception ignored) {
         }
     }
 
