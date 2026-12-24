@@ -104,6 +104,18 @@ public class MobileOverlayService extends Service {
             });
         }catch(Exception error){main.post(()->{if(!closing){feedback="Connection lost. Reconnecting\u2026";render();}});}
     }
+    /**
+     * Sends a screenshot, or a picture the owner picks, to the bot the pill shows.
+     *
+     * Android shows the consent and the photo picker only to an activity, so a small transparent
+     * one does that and closes itself. A screenshot is never taken without the owner's answer.
+     */
+    private void attach(String mode){
+        if(ownerId==null||ownerId.isEmpty()){feedback="Switch to a bot first";render();return;}
+        Intent intent=new Intent(this,OverlayAttachActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.putExtra("mode",mode==null?OverlayAttachActivity.MODE_SCREENSHOT:mode);
+        try{startActivity(intent);}catch(Exception error){feedback="Couldn't open the picture window: "+error.getMessage();render();}
+    }
     private boolean mobileLive(){return !id.isEmpty()&&(task.optString("status").equals("running")||task.optString("status").equals("waiting"));}
     private JSONObject activeJob(){JSONArray jobs=botState.optJSONArray("jobs");if(jobs!=null)for(int i=0;i<jobs.length();i++){JSONObject job=jobs.optJSONObject(i);if(job!=null&&java.util.Arrays.asList("running","waiting","arming","queued").contains(job.optString("status")))return job;}return null;}
     private boolean busy(){return mobileLive()||activeJob()!=null;}
@@ -177,6 +189,8 @@ public class MobileOverlayService extends Service {
                 if(mobileLive())icon(controls,"pause","Pause Mobile Use",()->control("pause"));
                 if(mobileLive())icon(controls,"stop","Stop Mobile Use",()->control("stop"));
                 if(!mobileLive()&&job!=null)icon(controls,"stop","Stop current bot task",()->requests.execute(()->{try{api.request("POST","/bots/"+ownerId+"/jobs/"+job.optString("id")+"/cancel",new JSONObject());pollSoon();}catch(Exception error){main.post(()->{feedback=error.getMessage();render();});}}));
+                icon(controls,"camera","Take a screenshot and send it",()->attach(null));
+                icon(controls,"image","Attach a picture",()->attach(OverlayAttachActivity.MODE_IMAGE));
                 icon(controls,"open","Open bot chat",()->startActivity(new Intent(this,BotsActivity.class).putExtra("botId",ownerId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             }
         }

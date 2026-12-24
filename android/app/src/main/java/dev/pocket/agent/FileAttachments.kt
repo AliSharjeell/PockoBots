@@ -185,6 +185,21 @@ object FileAttachments {
         return out.toByteArray()
     }
 
+    /**
+     * A captured screen as a message attachment.
+     *
+     * It takes the same JPEG path as a picked picture: [compressImage] does the scaling and the
+     * compression, so a screenshot and a photo reach the bot in one shape.
+     */
+    @JvmStatic
+    @JvmOverloads
+    fun fromBitmap(bitmap: Bitmap, name: String = "screenshot"): PendingAttachment? {
+        val raw = ByteArrayOutputStream()
+        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, raw)) return null
+        val bytes = compressImage(raw.toByteArray()) ?: return null
+        return PendingAttachment("$name.jpg", "image/jpeg", "image", bytes)
+    }
+
     /** The attachments of a message, in the shape the backend reads. */
     @JvmStatic
     fun toJson(files: List<PendingAttachment>): JSONArray {

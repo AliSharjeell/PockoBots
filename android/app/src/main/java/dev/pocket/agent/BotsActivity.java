@@ -26,6 +26,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private final ArrayList<PendingAttachment> pendingAttachments=new ArrayList<>();
     private LinearLayout attachmentStrip;private androidx.activity.result.ActivityResultLauncher<String[]> filePicker;
     private androidx.activity.result.ActivityResultLauncher<Intent> assistantRole;
+    private androidx.activity.result.ActivityResultLauncher<Intent> screenshot;
     /** The provider and model lists of the chat menu, kept so a tap on them shows something at once. */
     private JSONArray providerList;private JSONObject modelCatalogue;private String modelCatalogueProvider="";
     interface Result {void done(Object value)throws Exception;}
@@ -101,6 +102,18 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         // The owner picks any file: an image, a video, a recording, a PDF, a document, or a text file.
         filePicker=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),this::addAttachments);
         assistantRole=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{});
+        screenshot=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{
+            if(ScreenshotPlan.afterConsent(result.getResultCode(),result.getData()!=null)!=ScreenshotPlan.CAPTURING){Toast.makeText(this,ScreenshotPlan.MESSAGE_DENIED,Toast.LENGTH_LONG).show();return;}
+            if(Build.VERSION.SDK_INT>=34)startForegroundService(new Intent(this,ScreenCaptureService.class));
+            ScreenGrabber.capture(this,result.getResultCode(),result.getData(),bitmap->{
+                if(Build.VERSION.SDK_INT>=34)stopService(new Intent(this,ScreenCaptureService.class));
+                PendingAttachment picture=bitmap==null?null:FileAttachments.fromBitmap(bitmap,"screenshot");
+                if(bitmap!=null)bitmap.recycle();
+                if(picture==null){Toast.makeText(this,ScreenshotPlan.MESSAGE_FAILED,Toast.LENGTH_LONG).show();return;}
+                pendingAttachments.add(picture);renderAttachmentChips();updateComposerAction();
+                Toast.makeText(this,"Screenshot attached",Toast.LENGTH_SHORT).show();
+            });
+        });
         super.onCreate(saved);androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(),false);getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);if(Build.VERSION.SDK_INT>=29){getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);}AgentStyle.applyTheme(this);if(!AgentStyle.dark)setTheme(R.style.AppThemeLight);androidx.core.view.WindowInsetsControllerCompat bars=new androidx.core.view.WindowInsetsControllerCompat(getWindow(),getWindow().getDecorView());bars.setAppearanceLightStatusBars(!AgentStyle.dark);bars.setAppearanceLightNavigationBars(!AgentStyle.dark);workspace=new BotWorkspace(this);markdown=new ChatMarkdown(this);selected=getIntent().getStringExtra("botId");if(selected==null||!selected.matches("[0-9a-f-]{36}"))selected="";if(saved!=null){selected=saved.getString("bot",selected);screen=saved.getString("screen","Chat");homeSearchQuery=saved.getString("homeSearch","");}if(!getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))screen="Settings";if(screen.equals("Setup"))screen="Settings";if(oauthReturn(getIntent())){selected="";screen="Marketplace";}
         // The assistant button opens the floating bot and not this screen, which is the last resort.
         if(saved==null&&Intent.ACTION_ASSIST.equals(getIntent().getAction())&&assistantOverlay()){finish();return;}
@@ -162,6 +175,12 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             setup.edit().putBoolean("asked-assistant",true).apply();
             assistantRole.launch(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_ASSISTANT));
         }catch(Exception error){setup.edit().putBoolean("asked-assistant",true).apply();}
+    }
+    /** Asks the owner to allow one picture of the screen, then attaches it to the next message. */
+    void takeScreenshot(){
+        if(screenshot==null)return;
+        try{screenshot.launch(ScreenGrabber.requestIntent(this));}
+        catch(Exception error){Toast.makeText(this,"This phone does not allow screenshots",Toast.LENGTH_LONG).show();}
     }
     /** The name every bot calls the owner: the respectful default, or the owner's own choice. */
     void askOwnerName(){
@@ -340,6 +359,10 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
             });
         });
         bottomRow.addView(GlassControls.wrap(attach,22f,false),new LinearLayout.LayoutParams(dp(42),dp(42)));
+        // One picture of the screen, attached to the next message like any other image.
+        AgentIcon shot=new AgentIcon(this,"camera","Take a screenshot",this::takeScreenshot);
+        LinearLayout.LayoutParams shotParams=new LinearLayout.LayoutParams(dp(42),dp(42));shotParams.leftMargin=dp(6);
+        bottomRow.addView(GlassControls.wrap(shot,22f,false),shotParams);
 
         View space1=new View(this);
         bottomRow.addView(space1,new LinearLayout.LayoutParams(dp(8),dp(1)));
