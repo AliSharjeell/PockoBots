@@ -147,6 +147,10 @@ final class BotWorkspace {
         settingsRow(content,"Import backup","Restore from a backup file",app::importBackup,R.drawable.lucide_external_link);
         settingsRow(content,"Connect a device","Pair a phone, a computer or a browser",()->app.showSettingsPage("Connect"),R.drawable.lucide_link);
         settingsRow(content,"Permissions & background","Review access and Android permissions",()->app.showSettingsPage("Permissions"),R.drawable.lucide_shield_check);
+        settingsRow(content,"Check for updates","Current: v"+AppUpdater.currentVersion(app)+" · "+AppUpdater.editionName(app),()->app.checkForUpdates(true),R.drawable.lucide_external_link);
+        if(!AppUpdater.isMobileUseBuild(app)){
+            settingsRow(content,"Install Mobile Use edition","One-click sideload for phone control (keeps all data)",app::sideloadMobileUse,R.drawable.lucide_accessibility);
+        }
         if(!app.getSharedPreferences("bot-setup",0).getBoolean("seen-v2",false))app.button(content,"Continue to Home",app::completeSetup,true);
     }
     private void connectionsPage(){LinearLayout content=scrolling();settingsRow(content,"Custom MCP connections","Manage advanced connections",app::showAdvancedConnections,R.drawable.lucide_link);settingsRow(content,"Servers & sharing","Local servers and Dev Tunnels",()->app.showSettingsPage("Servers"),R.drawable.lucide_square_terminal);settingsRow(content,"External webhooks","Trigger bots and calls from external apps",()->app.showSettingsPage("Webhooks"),R.drawable.lucide_external_link);}

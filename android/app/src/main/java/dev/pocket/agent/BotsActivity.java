@@ -36,6 +36,9 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     private EditText privateMemoryField,sharedMemoryField;
     private androidx.activity.result.ActivityResultLauncher<String> backupSave;
     private androidx.activity.result.ActivityResultLauncher<String[]> backupPick;
+    private androidx.activity.result.ActivityResultLauncher<Intent> unknownSources;
+    private AppUpdater.ApkAsset pendingInstallAsset;
+    private boolean pendingInstallMobileUse,updateCheckStarted;
     private String backupText="";
     /** The provider and model lists of the chat menu, kept so a tap on them shows something at once. */
     private JSONArray providerList;private JSONObject modelCatalogue;private String modelCatalogueProvider="";
@@ -112,6 +115,13 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         // The owner picks any file: an image, a video, a recording, a PDF, a document, or a text file.
         filePicker=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments(),this::addAttachments);
         assistantRole=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{});
+        unknownSources=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),result->{
+            AppUpdater.ApkAsset queued=pendingInstallAsset;boolean mobileUse=pendingInstallMobileUse;
+            pendingInstallAsset=null;pendingInstallMobileUse=false;
+            if(queued==null)return;
+            if(AppUpdater.canInstallPackages(this))downloadAndInstallApk(queued,mobileUse);
+            else Toast.makeText(this,"Enable 'Allow from this source' for PockoBots, then tap install again.",Toast.LENGTH_LONG).show();
+        });
         micPermission=registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),granted->{
             if(granted)startVoiceInput();else Toast.makeText(this,VoiceInput.MESSAGE_DENIED,Toast.LENGTH_LONG).show();
         });
@@ -196,6 +206,7 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         // The subscriptions screen asks for the providers of every vendor, which takes a moment.
         // The list is asked for now, so the screen opens at once when it is opened.
         marketplaceRequest("GET","/providers",null,value->{},error->{});
+        if(!updateCheckStarted&&AppUpdater.shouldAutoCheck(this)){updateCheckStarted=true;checkForUpdates(false);}
     }catch(Exception e){error(e);}}
     @Override protected void onPause(){saveDraft();visible=false;foreground=false;main.removeCallbacks(poll);workspace.stop();BotBrowserInstance.flushCookies();super.onPause();}
     @Override protected void onDestroy(){VoiceInput.release();VoiceSpeaker.stop();main.removeCallbacksAndMessages(null);workspace.stop();io.shutdownNow();inputs.shutdownNow();super.onDestroy();}
@@ -880,6 +891,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         items.add(new String[]{"/summarize","Compact & summarize this chat","run"});
         items.add(new String[]{"/clear","Clear chat messages","run"});
         items.add(new String[]{"/backup","Export app backup","run"});
+        items.add(new String[]{"/update","Check GitHub Releases for updates","run"});
+        if(!AppUpdater.isMobileUseBuild(this))items.add(new String[]{"/mobileuse","One-click sideload Mobile Use edition","run"});
         items.add(new String[]{"/help","Show all slash commands, MCPs & skills","run"});
         JSONArray skills=state.optJSONArray("skills");
         if(skills!=null)for(int i=0;i<skills.length();i++){
@@ -927,6 +940,8 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
         if(lower.equals("/skill new")||lower.equals("/skills new")){skillForm(null);return null;}
         if(lower.equals("/memory")){showScreen("Memory");return null;}
         if(lower.equals("/backup")){exportBackup();return null;}
+        if(lower.equals("/update")||lower.equals("/updates")){checkForUpdates(true);return null;}
+        if(lower.equals("/mobileuse")){sideloadMobileUse();return null;}
         if(lower.equals("/summarize")){
             if(!selected.isEmpty())requestQuiet("POST","/bots/"+selected+"/summarize",null,v->{refresh(false);Toast.makeText(this,"Conversation summarized",Toast.LENGTH_SHORT).show();},()->Toast.makeText(this,"Couldn't summarize this conversation",Toast.LENGTH_LONG).show(),true);
             return null;
@@ -1457,6 +1472,152 @@ public class BotsActivity extends androidx.activity.ComponentActivity {
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==61&&BotLocationService.permitted(this))BotLocationService.enable(this);if(screen.equals("Permissions"))showScreen("Permissions");}
     @Override public void onBackPressed(){if(settingsChild()){showScreen("Settings");return;}if(!screen.equals("Chat")){showScreen("Chat");return;}if(!selected.isEmpty())open("");else super.onBackPressed();}
+    void checkForUpdates(boolean manual){
+        if(manual)Toast.makeText(this,"Checking GitHub Releases…",Toast.LENGTH_SHORT).show();
+        io.execute(()->{
+            try{
+                AppUpdater.ReleaseInfo release=AppUpdater.fetchLatestRelease();
+                AppUpdater.markChecked(this);
+                boolean mobileUse=AppUpdater.isMobileUseBuild(this);
+                String current=AppUpdater.currentVersion(this);
+                boolean newer=AppUpdater.isNewerVersion(current,release.getTagName());
+                if(!manual&&(!newer||AppUpdater.isTagDismissed(this,release.getTagName())))return;
+                main.post(()->{
+                    if(!visible||isFinishing())return;
+                    showUpdateSheet(release,current,mobileUse,newer);
+                });
+            }catch(Exception error){
+                if(manual)main.post(()->Toast.makeText(this,"Couldn't check for updates: "+error.getMessage(),Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+    private void showUpdateSheet(AppUpdater.ReleaseInfo release,String current,boolean mobileUse,boolean newer){
+        String edition=mobileUse?"Mobile Use":"Standard";
+        AgentSheet sheet=new AgentSheet(this,newer?"Update available: "+release.getTagName():"PockoBots is up to date");
+        sheet.content.addView(muted("Installed: v"+current+" ("+edition+")\nLatest release: "+release.getTitle(),13));
+        String notes=release.getNotes();
+        if(!notes.isEmpty()){
+            String trimmed=notes.length()>700?notes.substring(0,700)+"…":notes;
+            TextView bodyView=muted(trimmed,12);bodyView.setPadding(0,dp(8),0,dp(8));sheet.content.addView(bodyView);
+        }
+        AppUpdater.ApkAsset matching=release.assetFor(mobileUse);
+        if(matching!=null){
+            String size=AppUpdater.formatSize(matching.getSizeBytes());
+            String label=(newer?"Download & Install ":"Reinstall ")+release.getTagName()+(size.isEmpty()?"":" ("+size+")");
+            sheet.action(label,()->{sheet.dialog.dismiss();startApkInstall(matching,mobileUse);},true);
+        }else{
+            sheet.content.addView(muted("No "+edition+" APK asset was found on this release.",12));
+        }
+        if(!mobileUse&&release.getMobileUseAsset()!=null){
+            String mSize=AppUpdater.formatSize(release.getMobileUseAsset().getSizeBytes());
+            sheet.action("Switch to Mobile Use edition"+(mSize.isEmpty()?"":" ("+mSize+")"),()->{
+                sheet.dialog.dismiss();
+                confirmMobileUseSideload(release,release.getMobileUseAsset());
+            },false);
+        }
+        sheet.action("Open release on GitHub",()->{sheet.dialog.dismiss();openUrl(release.getHtmlUrl());},false);
+        sheet.action(newer?"Later":"Close",()->{
+            if(newer)AppUpdater.dismissTag(this,release.getTagName());
+            sheet.dialog.dismiss();
+        },false);
+        sheet.show();
+    }
+    /** One-click flow for Standard users to download and sideload the Mobile Use edition in-place. */
+    void sideloadMobileUse(){
+        if(AppUpdater.isMobileUseBuild(this)){
+            Toast.makeText(this,"You are already running the Mobile Use edition.",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this,"Fetching latest Mobile Use release…",Toast.LENGTH_SHORT).show();
+        io.execute(()->{
+            try{
+                AppUpdater.ReleaseInfo release=AppUpdater.fetchLatestRelease();
+                AppUpdater.ApkAsset mobileAsset=release.getMobileUseAsset();
+                main.post(()->{
+                    if(!visible||isFinishing())return;
+                    if(mobileAsset==null){
+                        AgentSheet.message(this,"Mobile Use APK unavailable","The latest GitHub release ("+release.getTagName()+") does not include a Mobile Use APK asset yet.");
+                        return;
+                    }
+                    confirmMobileUseSideload(release,mobileAsset);
+                });
+            }catch(Exception error){
+                main.post(()->Toast.makeText(this,"Couldn't fetch Mobile Use release: "+error.getMessage(),Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+    private void confirmMobileUseSideload(AppUpdater.ReleaseInfo release,AppUpdater.ApkAsset mobileAsset){
+        String size=AppUpdater.formatSize(mobileAsset.getSizeBytes());
+        AgentSheet sheet=new AgentSheet(this,"Install Mobile Use edition");
+        sheet.content.addView(muted("Downloads "+mobileAsset.getName()+(size.isEmpty()?"":" ("+size+")")+" directly from GitHub release "+release.getTagName()+" and upgrades in place — keeping all your bots, chats, projects, and settings.",13));
+        TextView note=muted("Play Protect note: Mobile Use includes the on-device accessibility controller for phone automation. If Google Play Protect pauses the install, tap More details → Install anyway.",12);
+        note.setPadding(0,dp(8),0,dp(8));sheet.content.addView(note);
+        sheet.action("Download & Install Mobile Use",()->{sheet.dialog.dismiss();startApkInstall(mobileAsset,true);},true);
+        sheet.action("Open release on GitHub",()->{sheet.dialog.dismiss();openUrl(release.getHtmlUrl());},false);
+        sheet.action("Cancel",sheet.dialog::dismiss,false);
+        sheet.show();
+    }
+    private void startApkInstall(AppUpdater.ApkAsset asset,boolean mobileUse){
+        if(!AppUpdater.canInstallPackages(this)){
+            pendingInstallAsset=asset;pendingInstallMobileUse=mobileUse;
+            new AlertDialog.Builder(this)
+                .setTitle("Allow app installs")
+                .setMessage("Android needs permission for PockoBots to install APK updates. Turn on 'Allow from this source' and return here — the download will start automatically.")
+                .setPositiveButton("Open settings",(d,w)->{
+                    try{unknownSources.launch(AppUpdater.unknownSourcesIntent(this));}
+                    catch(Exception e){Toast.makeText(this,"Open Android Settings > Install unknown apps for PockoBots",Toast.LENGTH_LONG).show();}
+                })
+                .setNegativeButton("Cancel",(d,w)->{pendingInstallAsset=null;})
+                .show();
+            return;
+        }
+        downloadAndInstallApk(asset,mobileUse);
+    }
+    private void downloadAndInstallApk(AppUpdater.ApkAsset asset,boolean mobileUse){
+        java.util.concurrent.atomic.AtomicBoolean cancelled=new java.util.concurrent.atomic.AtomicBoolean(false);
+        LinearLayout box=column();box.setPadding(dp(20),dp(14),dp(20),dp(8));
+        TextView status=text("Downloading "+asset.getName()+"…",14);box.addView(status);
+        android.widget.ProgressBar bar=new android.widget.ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);bar.setIndeterminate(asset.getSizeBytes()<=0);
+        LinearLayout.LayoutParams barLp=new LinearLayout.LayoutParams(-1,-2);barLp.topMargin=dp(12);barLp.bottomMargin=dp(8);
+        box.addView(bar,barLp);
+        TextView detailText=muted(asset.getExpectedSha256().isEmpty()?"From github.com/"+AppUpdater.REPO:"SHA-256 verification enabled · github.com/"+AppUpdater.REPO,12);
+        box.addView(detailText);
+        AlertDialog dialog=new AlertDialog.Builder(this)
+            .setTitle(mobileUse?"Downloading Mobile Use":"Downloading update")
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton("Cancel",(d,w)->cancelled.set(true))
+            .show();
+        io.execute(()->{
+            try{
+                File apk=AppUpdater.downloadApk(this,asset,cancelled,(downloaded,total)->main.post(()->{
+                    if(!dialog.isShowing())return;
+                    if(total>0){
+                        int pct=(int)Math.min(100,(downloaded*100L)/total);
+                        bar.setIndeterminate(false);bar.setProgress(pct);
+                        status.setText("Downloading… "+pct+"% ("+AppUpdater.formatSize(downloaded)+" / "+AppUpdater.formatSize(total)+")");
+                    }else{
+                        status.setText("Downloading… "+AppUpdater.formatSize(downloaded));
+                    }
+                }));
+                main.post(()->{
+                    if(dialog.isShowing())dialog.dismiss();
+                    try{
+                        AppUpdater.installApk(this,apk);
+                    }catch(Exception installError){
+                        Toast.makeText(this,"Couldn't launch Android installer: "+installError.getMessage(),Toast.LENGTH_LONG).show();
+                    }
+                });
+            }catch(Exception error){
+                if(cancelled.get()){
+                    main.post(()->{if(dialog.isShowing())dialog.dismiss();Toast.makeText(this,"Download cancelled",Toast.LENGTH_SHORT).show();});
+                }else{
+                    main.post(()->{if(dialog.isShowing())dialog.dismiss();AgentSheet.message(this,"Update failed",error.getMessage());});
+                }
+            }
+        });
+    }
     void openCustomConnections(){connections();}
     void openSkillsSheet(){
         marketplaceRequest("GET","/skills",null,value->{
