@@ -12,10 +12,15 @@ export const DEFAULT_CONTEXT = 128000;
 export const SUMMARY_THRESHOLD = 0.8;
 
 const KNOWN: { pattern: RegExp; limit: number }[] = [
+  { pattern: /gpt-6/i, limit: 400000 },
+  { pattern: /gpt-5/i, limit: 272000 },
   { pattern: /gpt-4\.1|gpt-4o|o3|o4/i, limit: 128000 },
+  { pattern: /claude-(?:opus|sonnet|fable|haiku)-5/i, limit: 1000000 },
   { pattern: /claude/i, limit: 200000 },
   { pattern: /gemini/i, limit: 1000000 },
-  { pattern: /grok/i, limit: 131072 },
+  { pattern: /grok/i, limit: 256000 },
+  { pattern: /composer/i, limit: 200000 },
+  { pattern: /minimax/i, limit: 1000000 },
   { pattern: /deepseek/i, limit: 128000 },
   { pattern: /auto|default/i, limit: DEFAULT_CONTEXT }
 ];

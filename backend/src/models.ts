@@ -25,7 +25,7 @@ export function connection(settings: Settings, vision = false) {
     api: settings.api,
     provider: settings.provider,
     baseUrl: settings.baseUrl,
-    reasoning: minimax||/^(gpt-5|o[134](?:-|$)|claude-)/i.test(settings.model),
+    reasoning: minimax||/^(gpt-[56]|o[134](?:-|$)|claude-|gemini-4|grok-4)/i.test(settings.model),
     ...(minimax?{thinkingLevelMap:{off:null,low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max'},...(settings.api==='anthropic-messages'?{compat:{forceAdaptiveThinking:true}}:{})}:{}),
     input: vision || settings.vision === true ? ["text", "image"] : ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },

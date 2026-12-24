@@ -101,6 +101,18 @@ final class BotWorkspace {
             if(model.getText().toString().trim().isEmpty())model.setText("auto");
             Toast.makeText(app,"Filled OmniRoute local URL — tap Fetch models or Save",Toast.LENGTH_SHORT).show();
         });
+        button(quickLocal,"Latest presets",()->{
+            String[] labels={"GPT-6.3 Astra (OpenAI)","GPT-6 Luna (OpenAI fast)","Claude Opus 5.5 (Anthropic)","Claude Sonnet 5.5 (Anthropic)","Claude Haiku 5.5 (Anthropic fast)","Gemini 4 Neon (OpenAI-compat)"};
+            String[] slugs={"gpt-6.3-astra","gpt-6-luna","claude-opus-5-5","claude-sonnet-5-5","claude-haiku-5-5","gemini-4-neon"};
+            int[] protos={0,0,2,2,2,1};
+            String[] urls={"https://api.openai.com/v1","https://api.openai.com/v1","https://api.anthropic.com","https://api.anthropic.com","https://api.anthropic.com","https://generativelanguage.googleapis.com/v1beta/openai"};
+            new android.app.AlertDialog.Builder(app).setTitle("Latest model presets").setItems(labels,(d,which)->{
+                protocol[0]=protos[which];renderProtocol.run();
+                base.setText(urls[which]);
+                model.setText(slugs[which]);
+                Toast.makeText(app,"Selected "+labels[which],Toast.LENGTH_SHORT).show();
+            }).setNegativeButton("Cancel",null).show();
+        });
         // Media reaches a model only when the owner says the model can take it.
         CheckBox vision=new CheckBox(app);vision.setText("This model can see images");vision.setTextColor(AgentStyle.TEXT);vision.setChecked(saved.optBoolean("vision"));content.addView(vision);
         content.addView(app.muted("Turn this off for a text-only model. An image is then saved on the phone and named for the bot instead of being sent to the model.",11));

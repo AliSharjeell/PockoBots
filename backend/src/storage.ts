@@ -88,10 +88,10 @@ export const defaults: Settings = {
   provider: "openai",
   api: "openai-responses",
   baseUrl: "https://api.openai.com/v1",
-  model: "gpt-4.1",
+  model: "gpt-6-luna",
   apiKey: "",
-  contextWindow: 128000,
-  maxTokens: 8192,
+  contextWindow: 400000,
+  maxTokens: 16384,
   addressAs: "",
 };
 export function validateSettings(input: any, previous: Settings): Settings {

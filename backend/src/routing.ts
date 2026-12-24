@@ -12,8 +12,8 @@ export type RouteKind = "simple" | "coding" | "vision";
 export type Route = { kind: RouteKind; effort: Effort; model: string; images: boolean; reason: string };
 
 const CODING = /\b(?:code|coding|bug|fix|refactor|test|tests|build|compile|typescript|javascript|python|kotlin|java|npm|gradle|api|repo|repository|commit|branch|merge|deploy|error|stack ?trace|function|class|script|sql|docker)\b|```/i;
-const CHEAP = /(?:flash|haiku|mini|lite|light|small|free|luna)/i;
-const STRONG = /(?:opus|pro\b|sol|terra|argon|sonnet|ultra|big)/i;
+const CHEAP = /(?:flash|haiku|mini|lite|light|small|free|luna|hydrogen|fast|composer)/i;
+const STRONG = /(?:astra|opus|neon|sol|pro\b|terra|argon|carbon|sonnet|fable|ultra|big)/i;
 
 export function classifyTask(text: string, hasImages = false): RouteKind {
   if (hasImages) return "vision";

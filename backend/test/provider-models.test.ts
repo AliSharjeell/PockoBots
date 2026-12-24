@@ -66,7 +66,23 @@ test("Gemini shows the names the app ships, not the older ones its CLI lists", (
     { id: "gemini-2.5-pro", name: "gemini-2.5-pro", description: "" },
   ]);
   assert.equal(catalog.source, "fallback");
-  assert.deepEqual(catalog.models.map((m) => m.id), ["auto", "gemini-3.8-flash", "gemini-4-argon"]);
+  assert.deepEqual(
+    catalog.models.map((m) => m.id),
+    ["auto", "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash"]
+  );
+});
+
+test("shipped fallback catalogs include latest Codex, Claude, Gemini, Grok and Cursor models", () => {
+  assert.equal(FALLBACK_MODELS.codex[0]?.id, "gpt-6.3-astra");
+  assert.ok(FALLBACK_MODELS.codex.some((m) => m.id === "gpt-6.2-sol"));
+  assert.ok(FALLBACK_MODELS.codex.some((m) => m.id === "gpt-6.1-terra"));
+  assert.ok(FALLBACK_MODELS.codex.some((m) => m.id === "gpt-6-luna"));
+  assert.ok(FALLBACK_MODELS.claude.some((m) => m.id === "claude-opus-5-5"));
+  assert.ok(FALLBACK_MODELS.claude.some((m) => m.id === "claude-sonnet-5-5"));
+  assert.ok(FALLBACK_MODELS.claude.some((m) => m.id === "claude-haiku-5-5"));
+  assert.ok(FALLBACK_MODELS.claude.some((m) => m.id === "claude-fable-5-2"));
+  assert.ok(FALLBACK_MODELS.cursor.some((m) => m.id === "composer-2.5"));
+  assert.ok(FALLBACK_MODELS.grok.some((m) => m.id === "grok-4.6"));
 });
 
 test("Auto is the first Gemini model, and a named model is still offered", () => {
