@@ -180,11 +180,15 @@ object GlassDock {
         ComposeView(context).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
+                var activeIndex by remember(selected) { mutableStateOf(selected) }
                 PockoTheme(darkTheme = dark) {
                     GlassDockBar(
                         dark = dark,
-                        selectedIndex = selected,
-                        onTabSelected = { action.accept(it) },
+                        selectedIndex = activeIndex,
+                        onTabSelected = {
+                            activeIndex = it
+                            action.accept(it)
+                        },
                         tabs = tabs,
                         compact = tabs == WorkspaceTabs || tabs == SpaceModeTabs,
                         showLabels = showLabels
