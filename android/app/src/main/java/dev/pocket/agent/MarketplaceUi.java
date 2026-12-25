@@ -42,6 +42,7 @@ final class MarketplaceUi {
         }
         if(!essentials.isEmpty()){
             essentials.sort(Comparator.comparingInt(item->ESSENTIALS.indexOf(item.optString("id"))));TextView title=text("Essentials",18);title.setTypeface(AgentStyle.font(app),Typeface.BOLD);title.setPadding(dp(8),dp(16),dp(8),dp(12));list.addView(title);
+            if(query.isEmpty()||"gmail email mail app password google".contains(query))gmailPrimaryRow(list);
             for(JSONObject item:essentials)appRow(list,item);shown+=essentials.size();
         }
         for(Map.Entry<String,List<JSONObject>> section:sections.entrySet()){
@@ -60,6 +61,21 @@ final class MarketplaceUi {
         if(item.optString("availability").equals("external-host-required"))return "Needs a desktop host";
         if(item.optBoolean("oauth"))return "Browser sign-in";
         JSONArray fields=item.optJSONArray("fields");return fields!=null&&fields.length()>0?"Credentials required":"Ready to add";
+    }
+    private void gmailPrimaryRow(LinearLayout list){
+        JSONArray connected=app.currentState().optJSONArray("gmailAccounts");
+        int count=connected==null?0:connected.length();
+        LinearLayout row=app.row();row.setPadding(dp(8),dp(14),dp(2),dp(14));
+        ImageView icon=new ImageView(app);icon.setImageResource(R.drawable.brand_google_workspace);icon.setScaleType(ImageView.ScaleType.FIT_CENTER);icon.setPadding(dp(6),dp(6),dp(6),dp(6));icon.setBackground(AgentStyle.surface(app,0xffffffff,12,false));row.addView(icon,new LinearLayout.LayoutParams(dp(42),dp(42)));
+        LinearLayout copy=app.column();copy.setPadding(dp(10),0,dp(6),0);
+        TextView name=text("Gmail (App Password)",16);name.setTypeface(AgentStyle.font(app),Typeface.BOLD);copy.addView(name);
+        TextView desc=muted("Connect multiple Gmails without OAuth — bots read & send mail.",12);desc.setMaxLines(2);desc.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(desc);
+        copy.addView(muted(count>0?count+" connected · Read & Send":"Recommended · No OAuth required",11));
+        row.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
+        Button btn=new Button(app);btn.setText(count>0?"Manage":"Add");AgentStyle.button(btn,count==0);btn.setTextSize(12);btn.setTypeface(AgentStyle.font(app),Typeface.NORMAL);btn.setMinWidth(0);btn.setMinimumWidth(0);btn.setMinHeight(0);btn.setMinimumHeight(0);btn.setPadding(dp(12),0,dp(12),0);btn.setTextColor(count>0?AgentStyle.TEXT:0xffffffff);btn.setOnClickListener(v->app.showSettingsPage("Gmail"));
+        row.addView(GlassControls.wrap(btn,22f,count==0),new LinearLayout.LayoutParams(dp(74),dp(36)));
+        list.addView(row);
+        View rule=new View(app);rule.setBackgroundColor(AgentStyle.BORDER);LinearLayout.LayoutParams line=new LinearLayout.LayoutParams(-1,dp(1));line.setMargins(dp(60),0,dp(8),0);list.addView(rule,line);
     }
     private void appRow(LinearLayout list,JSONObject item){
         LinearLayout row=app.row();row.setPadding(dp(8),dp(14),dp(2),dp(14));
