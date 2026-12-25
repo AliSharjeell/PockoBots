@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { Type } from "typebox";
-import { FREE_TIER_PROVIDERS, SubscriptionProviders, executeProvider, geminiApiKey, geminiAuthenticated, geminiModelArgs, installCommand, looksLikeOpenRouterKey, openCodeSignedIn, openRouterKey, providerCatalog, providerText, registerProviderRoutes, saveOpenRouterKey, signedInFromOutput } from "../src/providers.js";
+import { FREE_TIER_PROVIDERS, SubscriptionProviders, executeProvider, geminiApiKey, geminiAuthenticated, geminiModelArgs, installCommand, looksLikeOpenRouterKey, openCodeSignedIn, openRouterKey, parseCliVersion, providerCatalog, providerText, registerProviderRoutes, saveOpenRouterKey, signedInFromOutput } from "../src/providers.js";
 import { Store, defaults, validateSettings } from "../src/storage.js";
 import { FALLBACK_MODELS } from "../src/provider-models.js";
 
@@ -83,6 +83,12 @@ test("the catalog carries the vendor CLIs that can be installed and signed in",(
  assert.equal(providerCatalog.find(p=>p.id==="cursor")?.command,"cursor-agent");
  assert.equal(validateSettings({executionProvider:"grok"},defaults).executionProvider,"grok");
  assert.equal(validateSettings({executionProvider:"cursor"},defaults).executionProvider,"cursor");
+});
+
+test("parseCliVersion ignores PRoot/CLI stderr warnings and extracts the real version",()=>{
+ assert.equal(parseCliVersion("codex-cli 0.180.0\n","WARNING: failed to clean up stale arg0 temp dirs: Function not implemented (os error 38)\n"),"codex-cli 0.180.0");
+ assert.equal(parseCliVersion("","WARNING: failed to clean up stale arg0 temp dirs: Function not implemented (os error 38)\n"),"");
+ assert.equal(parseCliVersion("","1.19.5\n"),"1.19.5");
 });
 
 test("npm flags are only given to npm",()=>{

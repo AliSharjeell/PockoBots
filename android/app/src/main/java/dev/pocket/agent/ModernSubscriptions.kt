@@ -179,8 +179,9 @@ private fun customModelPlaceholder(providerId: String): String = when (providerI
 private fun shortVersion(raw: String): String {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return ""
-    val match = Regex("""v?\d+\.\d+(?:\.\d+)?""").find(trimmed)
-    return match?.value?.let { if (it.startsWith("v")) it else "v$it" } ?: trimmed.take(14)
+    if (trimmed.startsWith("WARNING", ignoreCase = true) || trimmed.startsWith("ERROR", ignoreCase = true)) return ""
+    val match = Regex("""v?\d+\.\d+(?:\.\d+)?""").find(trimmed) ?: return ""
+    return match.value.let { if (it.startsWith("v")) it else "v$it" }
 }
 
 private fun shortStatus(provider: SubscriptionProviderData): String = when {
@@ -2030,6 +2031,9 @@ class SubscriptionsController(
     private fun parseProvider(json: JSONObject): SubscriptionProviderData {
         val models = json.optJSONArray("models")
         val installation = json.optJSONObject("installation")
+        val installStatus = installation?.optString("status") ?: ""
+        val isInstalling = installation != null && installStatus == "running"
+        val didFail = installation != null && installStatus != "running" && installation.has("exitCode") && !installation.isNull("exitCode") && installation.optInt("exitCode", 0) != 0
         return SubscriptionProviderData(
             id = json.optString("id"),
             name = json.optString("name"),
@@ -2052,8 +2056,9 @@ class SubscriptionsController(
             }.filter { it.id.isNotEmpty() },
             modelSource = json.optString("modelSource"),
             openrouterConfigured = json.optBoolean("openrouterConfigured"),
-            installing = installation != null && installation.optString("status") == "running",
-            installOutput = installation?.optString("output")?.takeLast(400) ?: ""
+            installing = isInstalling,
+            installFailed = didFail,
+            installOutput = if (isInstalling || didFail) installation?.optString("output")?.takeLast(400) ?: "" else ""
         )
     }
 }

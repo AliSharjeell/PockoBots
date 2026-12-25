@@ -53,16 +53,30 @@ export function installCommand(p:{install:string}) {
 /** The environment a vendor CLI runs in. The login terminal uses the same HOME and PATH. */
 export function vendorEnv():NodeJS.ProcessEnv{return {...process.env,HOME:process.env.HOME||homedir(),PATH:`${process.env.PATH??""}:${join(process.env.HOME||homedir(),".local","bin")}`};}
 
-async function probe(command:string,args:string[],timeout=25000,env?:NodeJS.ProcessEnv):Promise<{code:number|null;text:string;timedOut:boolean}>{
+async function probe(command:string,args:string[],timeout=25000,env?:NodeJS.ProcessEnv):Promise<{code:number|null;stdout:string;stderr:string;text:string;timedOut:boolean}>{
  return new Promise(resolve=>{
   const child=spawn(command,args,{stdio:["ignore","pipe","pipe"],env:env??vendorEnv()});
-  let text="";const append=(b:Buffer)=>text=(text+b.toString()).slice(-8000);
-  child.stdout.on("data",append);child.stderr.on("data",append);
+  let stdout="",stderr="",text="";
+  child.stdout.on("data",(b:Buffer)=>{const s=b.toString();stdout=(stdout+s).slice(-8000);text=(text+s).slice(-8000);});
+  child.stderr.on("data",(b:Buffer)=>{const s=b.toString();stderr=(stderr+s).slice(-8000);text=(text+s).slice(-8000);});
   let timedOut=false;
-  const timer=setTimeout(()=>{timedOut=true;try{child.kill();}catch{};resolve({code:null,text,timedOut:true});},timeout);
-  child.once("error",()=>{clearTimeout(timer);resolve({code:null,text,timedOut});});
-  child.once("close",code=>{clearTimeout(timer);resolve({code,text,timedOut});});
+  const timer=setTimeout(()=>{timedOut=true;try{child.kill();}catch{};resolve({code:null,stdout,stderr,text,timedOut:true});},timeout);
+  child.once("error",()=>{clearTimeout(timer);resolve({code:null,stdout,stderr,text,timedOut});});
+  child.once("close",code=>{clearTimeout(timer);resolve({code,stdout,stderr,text,timedOut});});
  });
+}
+
+/** Extracts a clean CLI version string, ignoring stderr warnings such as PRoot arg0 notices. */
+export function parseCliVersion(stdout:string,stderr=""):string{
+ const strip=(s:string)=>s.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g,"");
+ const isNoise=(line:string)=>/^(?:warning|warn|error|err|notice|deprecated|proot)\b/i.test(line);
+ const pick=(source:string)=>{
+  const lines=strip(source).split(/\r?\n/).map(l=>l.trim()).filter(l=>l&&!isNoise(l));
+  const semver=lines.find(l=>/\bv?\d+\.\d+(?:\.\d+)?/.test(l));
+  if(semver)return semver.slice(0,60);
+  return "";
+ };
+ return pick(stdout)||pick(stderr);
 }
 
 /**
@@ -365,7 +379,7 @@ export class SubscriptionProviders {
       // Each answer is kept the moment it arrives, so the next reading shows it even while a
       // slower provider is still thinking.
       const authReading=this.authFor(p).then(auth=>{if(auth!==null)this.authState.set(p.id,auth);});
-      const versionReading=probe(p.command,["--version"],8000).then(v=>{const text=v.text.trim().slice(0,100);if(text)this.versionState.set(p.id,text);});
+      const versionReading=probe(p.command,["--version"],8000).then(v=>{const text=parseCliVersion(v.stdout,v.stderr);if(text)this.versionState.set(p.id,text);});
       await Promise.all([authReading,versionReading]);
       authenticated=this.authState.get(p.id)??null;
       version=this.versionState.get(p.id)??"";
